@@ -132,7 +132,6 @@ func TestPerAgentHomeCaches(t *testing.T) {
 		filepath.Join(home, ".npm", "_npx", "abc"),
 		filepath.Join(home, "go", "pkg", "mod", "example.com", "mod@v1.0.0"),
 		filepath.Join(home, "go", "pkg", "mod", "example.com", "org", "mod@v1.0.0"),
-		filepath.Join(home, ".local", "share", "uv", "python", "cpython-3.12"),
 	}
 	for _, p := range units {
 		write(t, filepath.Join(p, "old"), "old")
@@ -145,6 +144,9 @@ func TestPerAgentHomeCaches(t *testing.T) {
 	credential := filepath.Join(home, ".npmrc")
 	write(t, credential, "credential")
 	age(t, credential, ancient)
+	python := filepath.Join(home, ".local", "share", "uv", "python", "cpython-3.12")
+	write(t, filepath.Join(python, "bin", "python"), "interpreter")
+	age(t, python, ancient)
 
 	f.janitor(f.settings()).RunOnce(context.Background(), TriggerSchedule)
 	for _, p := range append(files, units...) {
@@ -157,6 +159,9 @@ func TestPerAgentHomeCaches(t *testing.T) {
 	}
 	if !exists(credential) {
 		t.Error("agent credential was removed")
+	}
+	if !exists(filepath.Join(python, "bin", "python")) {
+		t.Error("uv interpreter used by virtual environments was removed")
 	}
 }
 
