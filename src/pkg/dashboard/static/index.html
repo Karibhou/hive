@@ -38309,7 +38309,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // repeat its word. The reason still rides the gate for its verbs,
       // hover and data attribute. While the badge is deferred to the merge
       // queue the word stays here: Confirm safe never shows unexplained.
-      const badgeDeferred = !!item && Array.isArray(item.deferred_modifiers) && item.deferred_modifiers.indexOf('sentinel') >= 0;
+      // Same read as the badge's own (stageTrackerSentinelPillHtml), so the
+      // two cannot disagree.
+      const badgeDeferred = typeof stageTrackerDeferredMods === 'function' && stageTrackerDeferredMods(item).indexOf(STAGE_TRACKER_SENTINEL_CHIP) >= 0;
       const keys = (reasons || []).map(r => r.key).filter(k => k !== 'sentinel' || badgeDeferred);
       return STAGE_TRACKER_GATE_WORD + (keys.length ? ' · ' + keys.join(', ') : '');
     }
