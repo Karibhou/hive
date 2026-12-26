@@ -100,7 +100,7 @@ func ValidateRelay(r Relay) error {
 	if r.Backend == "" {
 		return fmt.Errorf("relay %q needs a backend", r.Name)
 	}
-	if r.Model == "" {
+	if r.Model == "" && r.Backend != "bob" { // Bob picks its own model and takes none.
 		return fmt.Errorf("relay %q needs a model", r.Name)
 	}
 	for field, value := range map[string]string{"backend": r.Backend, "model": r.Model} {
