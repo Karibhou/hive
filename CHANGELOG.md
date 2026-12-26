@@ -11,6 +11,44 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.434.0)
+
+### Added
+
+- `hivectl relay status` now says why it has no quota percentage: `quota.state` and `quota.cause` tell a signed-out AI tool from a first reading that is on its way, a reading that cannot be read and a model no quota window applies to; advertised as the `relay.status_quota_cause` capability ([#27207](https://github.com/hivecommons/hive/issues/27207)).
+- The "Connected contributor agents" card on Operations now lists who is connected and how many relays each person has open, and can be filtered by person, status or text and sorted, so one person's many relays no longer hide everyone else's (hivecommons/hive#27219).
+
+## 2026-12-26 (v6.433.0)
+
+### Added
+
+- The admin MCP's `stage_tracker_read` takes the Activity Monitor's toolbar filters (stage chips, labels, author type, filed by, needs attention, your turn, decisions and since), and `sort: newest` with `opened_since` lists recently added issues and pull requests ([#27189](https://github.com/hivecommons/hive/issues/27189)).
+
+## 2026-12-26 (v6.432.2)
+
+### Fixed
+
+- The contributor image now ships the OpenHands CLI, so `hivectl relay start` and `just contribute-hive openhands` can run it in a container instead of stopping with "openhands CLI not found"; it always runs headless there (hivecommons/hive#27186).
+- The contribute page's watsonx.ai option now says it needs your own proxy and gives a proxy address for `HIVE_LITELLM_ENDPOINT`, instead of the watsonx gateway address, which Claude Code cannot use directly (hivecommons/hive#27202).
+
+## 2026-12-26 (v6.432.1)
+
+### Fixed
+
+- A contributor relay on the `litellm` backend (LiteLLM, OpenRouter, vLLM, llm-d) now reports the tokens its tasks used, so they show a cost in `hivectl hives audit` and count towards a monthly spending cap (hivecommons/hive#27183).
+- The contribute page now gives the OpenRouter, vLLM and llm-d addresses without `/v1`, because Claude Code adds it itself and the doubled path is not found; if you copied one of them before, remove `/v1` from `HIVE_LITELLM_ENDPOINT` (hivecommons/hive#27184).
+
+## 2026-12-26 (v6.432.0)
+
+### Added
+
+- **Fleet work on the Operations tab has a New work filter**, beside Reworking PRs. It shows only the fresh issue work that contributor agents and hive agents are doing now, without PR repairs or reviews, so an operator can see what new work is moving ([#27165](https://github.com/hivecommons/hive/issues/27165)).
+- The Activity Monitor's **Since** menu has *Opened in the last hour*, *day* and *week*, so you can list only recently added issues and pull requests; before, it could only hide them ([#27188](https://github.com/hivecommons/hive/issues/27188)).
+
+### Fixed
+
+- `hivectl relay start` now passes a relay's budget, monthly spending cap, Copilot allowance and `HIVE_CONTRIBUTOR_QUOTA_UNPROVISIONED` to its container, so a cap is applied and a pay-per-use relay is no longer held for a missing usage reading (hivecommons/hive#27182).
+
 ## 2026-12-26 (v6.431.1)
 
 ### Fixed
