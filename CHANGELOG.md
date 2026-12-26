@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.437.0)
+
+### Added
+
+- The admin MCP's `stage_tracker_read` takes every sort of the Activity Monitor and its Group menu, so anything the monitor can show can also be asked over MCP ([#27195](https://github.com/hivecommons/hive/issues/27195)).
+
+## 2026-12-26 (v6.436.0)
+
+### Added
+
+- The admin MCP's `stage_tracker_read` takes `starred`, the Activity Monitor's Starred filter, and goes by the stars of the person asking ([#27194](https://github.com/hivecommons/hive/issues/27194)).
+
+### Fixed
+
+- A `litellm` relay can now use a model server that takes its key only as a bearer token, such as vLLM started with `--api-key`: set `ANTHROPIC_AUTH_TOKEN`, which the container, local and Kubernetes launchers now pass on for this backend only, and which the contribute page now gives for vLLM ([#27236](https://github.com/hivecommons/hive/issues/27236)).
+
 ## 2026-12-26 (v6.435.2)
 
 ### Fixed
