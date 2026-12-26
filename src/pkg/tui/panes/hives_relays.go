@@ -341,7 +341,7 @@ func (o HivesOverlay) submitRelay() (HivesOverlay, HivesAction, bool) {
 	name, backend := strings.TrimSpace(f.name), strings.TrimSpace(f.backend)
 	model, effort := strings.TrimSpace(f.model), strings.TrimSpace(f.effort)
 	switch {
-	case name == "" || backend == "" || model == "":
+	case name == "" || backend == "" || (model == "" && !hivectl.BackendPicksModel(backend)):
 		o.actionErr = "a relay needs a name, a backend and a model"
 		return o, HivesAction{}, false
 	case !validInstanceName(name):
@@ -409,7 +409,11 @@ func relayDescription(r RelayRow) string {
 	if effort == "" {
 		effort = "default"
 	}
-	return r.Backend + " · " + r.Model + " · " + effort
+	model := r.Model
+	if model == "" {
+		model = "-"
+	}
+	return r.Backend + " · " + model + " · " + effort
 }
 
 // hivesRelayKeys is the relay bindings' footer line.

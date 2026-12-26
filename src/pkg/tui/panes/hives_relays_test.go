@@ -212,6 +212,18 @@ func TestHivesAddRelayForm(t *testing.T) {
 	}
 }
 
+// Bob picks its own model, so the form takes a Bob relay without one.
+func TestHivesAddBobRelayFormNeedsNoModel(t *testing.T) {
+	o, ok := loadedRelays("bob").BeginAddRelay()
+	if !ok {
+		t.Fatal("n did not open the relay form")
+	}
+	next, action, ok := o.Type("acme-bob").Submit()
+	if !ok || action.Kind != panes.HivesActionAddRelay || action.Backend != "bob" || action.Model != "" {
+		t.Fatalf("add a bob relay = %+v (ok=%v)\n%s", action, ok, next.View(120))
+	}
+}
+
 func TestHivesEditRelayForm(t *testing.T) {
 	base := cursorOn(t, loadedRelays("claude", "codex"), "acme-opus")
 
