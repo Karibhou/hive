@@ -19,7 +19,8 @@ var (
 	stageTrackerAuthorKinds  = []string{"human", "clanker", "hive"}
 	stageTrackerAges         = []string{"1h", "1d", "1w", "stage-1h", "stage-1d", "stale"}
 	stageTrackerDecisionArgs = []string{"awaiting", "acted", "stuck"}
-	stageTrackerSortArgs     = []string{"newest", "waiting", "number"}
+	stageTrackerSortArgs     = []string{"furthest", "progress", "waiting", "newest", "number", "finisher", "column"}
+	stageTrackerGroupArgs    = []string{"repo", "contributor"}
 	stageTrackerDirArgs      = []string{"desc", "asc"}
 	stageTrackerYourTurnArgs = []string{"decisions", "triage", "review-merge", "release"}
 
@@ -55,6 +56,7 @@ const stageTrackerActedStuckDefault = 30 * time.Minute
 type stageTrackerFilter struct {
 	stages, labels, stars                                      []string
 	authorKind, filedBy, age, yourTurn, decisions, sortBy, dir string
+	column, group                                              string
 	openedSince                                                time.Time
 	attention, hasAttention, starred, hasStarred               bool
 }
@@ -90,6 +92,7 @@ func parseStageTrackerFilter(args map[string]any, now time.Time) (stageTrackerFi
 		{"decisions", &f.decisions, stageTrackerDecisionArgs},
 		{"sort", &f.sortBy, stageTrackerSortArgs},
 		{"dir", &f.dir, stageTrackerDirArgs},
+		{"group", &f.group, stageTrackerGroupArgs},
 	} {
 		v, err := stageTrackerStringArg(args, e.key)
 		if err != nil {
@@ -103,6 +106,12 @@ func parseStageTrackerFilter(args map[string]any, now time.Time) (stageTrackerFi
 	}
 	if f.dir != "" && f.sortBy == "" {
 		return f, fmt.Errorf("dir needs sort")
+	}
+	if f.column, err = parseStageTrackerColumn(args); err != nil {
+		return f, err
+	}
+	if (f.sortBy == "column") != (f.column != "") {
+		return f, fmt.Errorf("sort=column and column go together: one of %s", strings.Join(stageTrackerColumns, ", "))
 	}
 	filedBy, err := stageTrackerStringArg(args, "filed_by")
 	if err != nil {
@@ -347,8 +356,12 @@ func stageTrackerSubject(item map[string]any, board []any) map[string]any {
 
 // order sorts items in place the way the Sort menu does (stageTrackerSort).
 // Without sort the board order stays: furthest along first.
-func (f stageTrackerFilter) order(items []map[string]any) {
-	if f.sortBy == "" {
+func (f stageTrackerFilter) order(items []map[string]any, board []any) {
+	switch f.sortBy {
+	case "":
+		return
+	case "furthest", "progress", "finisher", "column":
+		f.orderByStage(items, board)
 		return
 	}
 	sign := 1
