@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.435.1)
+
+### Fixed
+
+- A contributor relay on agy picks up a new sign-in within about 30 seconds instead of up to five minutes, and its quota reading now says `no_credentials` for a signed-out agy and `timeout` for a slow one, where both used to be `probe_failed`; notices agy prints beside its answer no longer spoil the reading ([#27206](https://github.com/hivecommons/hive/issues/27206)).
+- The Activity Monitor no longer says a pull request covers an issue when it only does part of it: the row now reads "addresses part of this issue" or "Partially covered by" also after the pull request has a stage ([#27225](https://github.com/hivecommons/hive/issues/27225)).
+- `hivectl relay start` with Oh My Pi now says which sign-in has ended and to run `/login` again, in place of only `could not stage … exit status 1` ([#27230](https://github.com/hivecommons/hive/issues/27230)).
+- An approved pull request keeps its approval when the serialized merge lane brings it up to date with its base and the merge was clean, so the front of the lane no longer waits for a second review of an unchanged patch ([#27233](https://github.com/hivecommons/hive/issues/27233)).
+- `hivectl backends check litellm` and `hivectl backends list` now look for `claude`, the program the `litellm` backend runs, so a machine without a hive checkout can use that backend for its relays ([#27237](https://github.com/hivecommons/hive/issues/27237)).
+
+## 2026-12-26 (v6.435.0)
+
+### Added
+
+- `hivectl mcp` can now create, edit and delete saved relays and hives, and start, scale, drain and stop relays, so an AI client can manage your relays for you. Anything that ends work, can cost money, registers or deletes first shows what it would do and needs a second call (#27155).
+
+### Fixed
+
+- Under rootless Docker, hivectl's built-in relay launch (`hivectl relay launch`; `hivectl relay start` prefers a hive checkout's Justfile recipe when one resolves, and that recipe keeps the old behaviour) now refreshes the relay's staged `budget-state.json` while the container runs (every 60s, `HIVE_BUDGET_REFRESH_SECONDS` to change, 0 for off), so a monthly spending cap is checked against spend recorded after launch instead of the copy taken at launch, and hands the activity rows the relay appended to the staged config back to the instance dir before the stage is removed, so a restarted relay's cap check still prices everything the previous run spent (hivecommons/hive#27199). The hand-back reads the staged activity file without following symlinks and refuses non-regular or oversize files, so a link planted in the container-writable staged config cannot point the launch at a host file and have its bytes copied into the instance dir and staged into the next launch's container (hivecommons/hive#27216).
+
 ## 2026-12-26 (v6.434.0)
 
 ### Added
