@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.435.1)
+
+### Fixed
+
+- A contributor relay on agy picks up a new sign-in within about 30 seconds instead of up to five minutes, and its quota reading now says `no_credentials` for a signed-out agy and `timeout` for a slow one, where both used to be `probe_failed`; notices agy prints beside its answer no longer spoil the reading ([#27206](https://github.com/hivecommons/hive/issues/27206)).
+- The Activity Monitor no longer says a pull request covers an issue when it only does part of it: the row now reads "addresses part of this issue" or "Partially covered by" also after the pull request has a stage ([#27225](https://github.com/hivecommons/hive/issues/27225)).
+- `hivectl relay start` with Oh My Pi now says which sign-in has ended and to run `/login` again, in place of only `could not stage … exit status 1` ([#27230](https://github.com/hivecommons/hive/issues/27230)).
+- An approved pull request keeps its approval when the serialized merge lane brings it up to date with its base and the merge was clean, so the front of the lane no longer waits for a second review of an unchanged patch ([#27233](https://github.com/hivecommons/hive/issues/27233)).
+- `hivectl backends check litellm` and `hivectl backends list` now look for `claude`, the program the `litellm` backend runs, so a machine without a hive checkout can use that backend for its relays ([#27237](https://github.com/hivecommons/hive/issues/27237)).
+
 ## 2026-12-26 (v6.435.0)
 
 ### Added
