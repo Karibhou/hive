@@ -95,6 +95,13 @@ created before the Job and deleted by name (which needs `delete` on
 `networkpolicies`, as earlier releases did), and logs one WARN naming the
 Role to bind (#19971).
 
+With `backend: job`, a run is refused unless the admission policy in
+`src/deploy/k8s/sandbox-job-admission.yaml` is enforced for the service account
+the runs launch under; `"admission_policy": "warn"` in the `job` block runs
+without it. See
+[Running sandboxed kicks as Kubernetes Jobs](sandbox-isolation.md#running-sandboxed-kicks-as-kubernetes-jobs)
+(#27248).
+
 Server flags and env the slices read:
 
 | Flag / env | Slice | Meaning |

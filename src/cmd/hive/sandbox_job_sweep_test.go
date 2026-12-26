@@ -219,3 +219,49 @@ func TestSandboxCopyAdmissionCheckRunsOnlyForTheCopyTransport(t *testing.T) {
 		t.Fatalf("refusal not logged at ERROR: %s", got)
 	}
 }
+
+type fakeJobAdmissionVerifier struct{ err error }
+
+func (f fakeJobAdmissionVerifier) VerifyJobAdmission(context.Context) error { return f.err }
+
+// TestSandboxJobAdmissionCheckAtBoot (#27248): the boot check runs only with
+// the Job runtime configured, and logs a missing policy at ERROR when kicks
+// will be refused and at WARN when every Job agent sets admission_policy: warn.
+func TestSandboxJobAdmissionCheckAtBoot(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	prev := newJobAdmissionVerifier
+	t.Cleanup(func() { newJobAdmissionVerifier = prev })
+	newJobAdmissionVerifier = func() jobAdmissionVerifier { return fakeJobAdmissionVerifier{} }
+	if startSandboxJobAdmissionCheck(context.Background(), nil, quiet) {
+		t.Fatal("nil config must not probe")
+	}
+	noJobs := &config.Config{}
+	noJobs.Agents = map[string]config.AgentConfig{"scanner": {Backend: "claude"}}
+	if startSandboxJobAdmissionCheck(context.Background(), noJobs, quiet) {
+		t.Fatal("a hive with no Job-runtime agent must not probe")
+	}
+
+	warnOnly := jobSweepConfig()
+	warnOnly.AgentSandbox.Job = &config.SandboxJobConfig{AdmissionPolicy: "warn"}
+	for _, tc := range []struct {
+		name string
+		cfg  *config.Config
+		err  error
+		want string
+	}{
+		{"enforced", jobSweepConfig(), nil, "level=INFO"},
+		{"missing", jobSweepConfig(), errors.New("probe admitted"), "level=ERROR"},
+		{"missing, warn only", warnOnly, errors.New("probe admitted"), "level=WARN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newJobAdmissionVerifier = func() jobAdmissionVerifier { return fakeJobAdmissionVerifier{err: tc.err} }
+			var logBuf lockedBuffer
+			if !startSandboxJobAdmissionCheck(context.Background(), tc.cfg, slog.New(slog.NewTextHandler(&logBuf, nil))) {
+				t.Fatal("the Job runtime must probe at boot")
+			}
+			testutil.Eventually(t, 10*time.Second, func() bool {
+				return strings.Contains(logBuf.String(), tc.want)
+			}, "boot check never logged at "+tc.want)
+		})
+	}
+}

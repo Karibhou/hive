@@ -634,7 +634,41 @@ The rules match the read relay: when `enabled` is true, `listen_addr` is require
 **RBAC.** The spoke's ServiceAccount needs a Role for `batch/jobs` (create, get, list, delete), `pods` plus `pods/log` (get, list) and, optionally, `serviceaccounts` (get) so the Job service account's pull secrets are merged. The terminal viewer needs nothing beyond that same `pods/log` grant. The standalone kustomize base ships it as `sandbox-job-rbac.yaml`, and the hub provisioner grants it to every hosted spoke as `hive-sandbox-jobs`. Two costs come with it:
 
 - The spoke pod must mount a service-account token, and every process in the pod can read it, including agent processes that run outside a sandbox. If your spoke sets `automountServiceAccountToken: false`, mount a projected token (a `serviceAccountToken` volume with a short `expirationSeconds`) into the hive container only.
-- `jobs` create is already a strong grant in a namespace that enforces Pod Security `privileged`: the holder can start a privileged pod with a `hostPath` mount, which is root on the node. This predates the copy transport. Jobs cannot run in a different namespace than the spoke today, so if you cannot accept it, limit the pod spec the hive service account may create with an admission policy.
+- `jobs` create is already a strong grant in a namespace that enforces Pod Security `privileged`: the holder can start a privileged pod with a `hostPath` mount, which is root on the node. This predates the copy transport. Jobs cannot run in a different namespace than the spoke today, so the limit is the Job admission policy below, which hive requires.
+
+**The Job admission policy** ([#27248](https://github.com/hivecommons/hive/issues/27248)). `sandbox-job-admission.yaml` is a ValidatingAdmissionPolicy and binding (Kubernetes 1.30 and later, `validationActions: [Deny]`) that limits which Jobs hive's service account may create, change and delete. It applies in namespaces labelled `hivecommons.dev/service-account=<sa>`, and reads what a spoke's Jobs may use from annotations on the namespace, so one cluster-wide copy covers every spoke. It is cluster-scoped, so the kustomize base and the hub provisioner do not install it; a cluster administrator does:
+
+```sh
+kubectl annotate namespace <ns> \
+  hivecommons.dev/sandbox-job-images='registry.example/project-dev:latest,ghcr.io/hivecommons/hive@*,ghcr.io/hivecommons/hive-relays@*' \
+  hivecommons.dev/sandbox-job-claims='hive-data,compile-cache' \
+  hivecommons.dev/sandbox-job-secrets='artifact-registry'
+kubectl label namespace <ns> hivecommons.dev/service-account=<sa>   # hive, or default / hive-sa on a hub-provisioned spoke
+kubectl apply -f deploy/k8s/sandbox-job-admission.yaml
+```
+
+Each annotation is a comma-separated list, and an absent one allows nothing:
+
+| Annotation (`hivecommons.dev/...`) | Must list | Rule |
+|---|---|---|
+| `sandbox-job-images` (required) | every sandbox image, and the relay image | an exact reference, or `<repository>@*` for any `sha256` digest of that repository. Hive pins its own image and the small relay image by digest, so the `@*` form survives an upgrade |
+| `sandbox-job-claims` | `job.workspace_claim` and the claims in `job.volumes` | volumes may only be these claims and `emptyDir` |
+| `sandbox-job-secrets` | `job.env_from_secrets` | `envFrom` and `secretKeyRef` may only name these, or the Job's own bridge token Secret; ConfigMap references are refused |
+| `sandbox-job-service-account` | `job.service_account`, one name | the pod runs as it; when absent, as `default` |
+| `sandbox-job-pod-labels` | `job.pod_labels`, as `key=value` | any other label besides hive's own and the Job controller's is refused, so a Job cannot join an egress allow rule |
+| `sandbox-job-allow` | opt-ins: `hostNetwork`, `hostPID`, `hostIPC`, `hostPath`, `privileged`, `automountServiceAccountToken` | all refused unless listed. An opt-in holds for every Job in the namespace. A device requested through `resources` needs none |
+
+The Job must also be named `hive-kick-*` and carry `app.kubernetes.io/managed-by=hive-kubejob`, which holds for deletes too, and an update may not change its pod template. The policy does not limit the command, `imagePullSecrets`, node placement, the runtime class, resources, pod annotations, or the value of the `hive.kubestellar.io/agent` label, so do not write an egress allow rule that trusts only that label. Other users and service accounts are not checked; if hive runs as `default`, every workload that creates Jobs as `default` in that namespace is held to these rules. Hive's service account must not be able to update its own namespace object; no Role hive ships grants that. When you change an agent's image, claims or Secrets, update the annotation too, or its kicks fail with the policy's message, which names the annotation.
+
+**Hive checks that policy before it runs a Job.** At boot, when any agent uses the Job runtime, and before a kick whenever the check has not passed in the last 5 minutes, hive sends a server-side dry run (nothing is stored) of a Job named `hive-job-admission-probe` that the policy must deny. If the probe is admitted, or refused by anything other than the policy `hive-sandbox-jobs`, the kick is refused before any object exists with `kubejob: sandbox.runtime: job is refused: ...`, and the boot check logs an ERROR. A refusal is not remembered, so the next kick after you install the policy passes without a restart. On a cluster that cannot install the policy, set `admission_policy: warn` to log a WARN and run the kick with nothing limiting the grant:
+
+```yaml
+agent_sandbox:
+  job:
+    admission_policy: warn   # default: require. A per-agent job block may override it
+```
+
+**Upgrading a spoke that already runs Job kicks.** Its kicks are refused after the upgrade until the policy is live. Annotate, label and apply as above **before** you upgrade: the policy does not depend on the hive version. The same check covers `crux serve` contained runs with `backend: job`.
 
 `workspace_transport: copy` needs more, and it is a **separate Role**, `hive-sandbox-jobs-copy` (`sandbox-job-copy-rbac.yaml`, not in the kustomize base; the hub provisioner emits the Role but binds nothing, because the hub does not know a spoke's sandbox config). It holds only the verbs copy mode uses, and nothing to read or remove:
 

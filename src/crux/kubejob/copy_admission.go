@@ -64,11 +64,8 @@ func (l *Launcher) VerifyCopyAdmission(ctx context.Context) error {
 func (l *Launcher) verifyCopyAdmission(ctx context.Context, ns string) error {
 	key := l.APIServer + "|" + ns
 	now := l.now()
-	if v, ok := copyAdmissionVerified.Load(key); ok {
-		if passed, ok := v.(time.Time); ok && now.Sub(passed) < copyAdmissionRecheckInterval && !now.Before(passed) {
-			return nil
-		}
-		copyAdmissionVerified.Delete(key)
+	if admissionPassFresh(&copyAdmissionVerified, key, now) {
+		return nil
 	}
 	if err := l.probeCopyAdmission(ctx, ns); err != nil {
 		slog.Error("kubejob: refusing the copy workspace transport: its admission policy is not enforced", "namespace", ns, "policy", CopyAdmissionPolicyName, "err", err)
@@ -76,6 +73,21 @@ func (l *Launcher) verifyCopyAdmission(ctx context.Context, ns string) error {
 	}
 	copyAdmissionVerified.Store(key, now)
 	return nil
+}
+
+// admissionPassFresh reports whether cache holds a pass for key younger than
+// copyAdmissionRecheckInterval, dropping one that expired or lies in the
+// future.
+func admissionPassFresh(cache *sync.Map, key string, now time.Time) bool {
+	v, ok := cache.Load(key)
+	if !ok {
+		return false
+	}
+	if passed, ok := v.(time.Time); ok && now.Sub(passed) < copyAdmissionRecheckInterval && !now.Before(passed) {
+		return true
+	}
+	cache.Delete(key)
+	return false
 }
 
 // probeCopyAdmission sends the dry-run create and reads the answer: nil only
@@ -103,8 +115,14 @@ func (l *Launcher) probeCopyAdmission(ctx context.Context, ns string) error {
 }
 
 // deniedByCopyAdmission reports whether an API error is the copy admission
-// policy's denial, which the API server words as
-// "ValidatingAdmissionPolicy '<policy>' with binding '<binding>' denied request: ...".
+// policy's denial.
 func deniedByCopyAdmission(msg string) bool {
-	return strings.Contains(msg, "ValidatingAdmissionPolicy '"+CopyAdmissionPolicyName+"'") && strings.Contains(msg, "denied request")
+	return deniedByPolicy(msg, CopyAdmissionPolicyName)
+}
+
+// deniedByPolicy reports whether an API error is the named admission policy's
+// denial, which the API server words as
+// "ValidatingAdmissionPolicy '<policy>' with binding '<binding>' denied request: ...".
+func deniedByPolicy(msg, policy string) bool {
+	return strings.Contains(msg, "ValidatingAdmissionPolicy '"+policy+"'") && strings.Contains(msg, "denied request")
 }

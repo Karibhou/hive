@@ -145,6 +145,55 @@ func startSandboxCopyAdmissionCheck(ctx context.Context, cfg *config.Config, log
 	return true
 }
 
+// jobAdmissionVerifier is the part of kubejob.Launcher the boot check of the
+// Job admission policy uses.
+type jobAdmissionVerifier interface {
+	VerifyJobAdmission(ctx context.Context) error
+}
+
+// newJobAdmissionVerifier builds that check's verifier; tests replace it, as
+// they do newCopyAdmissionVerifier.
+var newJobAdmissionVerifier = func() jobAdmissionVerifier { return &kubejob.Launcher{} }
+
+// sandboxJobAdmissionRequired reports whether any Job-runtime agent refuses
+// its kicks when the Job admission policy is not enforced, that is, does not
+// set job.admission_policy: warn.
+func sandboxJobAdmissionRequired(cfg *config.Config) bool {
+	for _, a := range cfg.Agents {
+		if a.SandboxRuntime(cfg.AgentSandbox) == cruxconfig.SandboxRuntimeJob && a.SandboxJob(cfg.AgentSandbox).RequiresAdmissionPolicy() {
+			return true
+		}
+	}
+	return false
+}
+
+// startSandboxJobAdmissionCheck probes, in the background, that the policy
+// limiting the Jobs hive's service account may create is enforced when any
+// agent selects the Job runtime (hivecommons/hive#27248). Every kick runs the
+// same check, so this only surfaces the problem at boot: at ERROR when kicks
+// will be refused, at WARN when every Job agent sets admission_policy: warn.
+func startSandboxJobAdmissionCheck(ctx context.Context, cfg *config.Config, logger *slog.Logger) bool {
+	if cfg == nil || !sandboxJobRuntimeConfigured(cfg) {
+		return false
+	}
+	required := sandboxJobAdmissionRequired(cfg)
+	verifier := newJobAdmissionVerifier()
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, sandboxJobSweepTimeout)
+		defer cancel()
+		err := verifier.VerifyJobAdmission(ctx)
+		switch {
+		case err == nil:
+			logger.Info("sandbox job admission policy is enforced", "policy", kubejob.JobAdmissionPolicyName)
+		case required:
+			logger.Error("sandbox job runtime refused: its admission policy is not enforced; Job kicks fail until it is", "error", err)
+		default:
+			logger.Warn("sandbox job admission policy is not enforced; Job kicks run anyway (job.admission_policy: warn)", "error", err)
+		}
+	}()
+	return true
+}
+
 // runSandboxJobBootSweep reaps sandbox Jobs the previous hive process lost
 // track of (hivecommons/hive#18525). A kick's timeout lives in memory, so a
 // restart mid-kick leaves its Job with no owner; one sat Pending for 11
