@@ -198,7 +198,8 @@ func (h *ContributeWSHub) RoleBreakdown() map[string]int {
 // FleetClanker is a read-only view of one connected contributor ("clanker")
 // session as the operator-facing Management & Operations tab renders it. It
 // carries only what the contributor handshake already put on the wire plus the
-// live connection timing the hub already tracks — no secrets, no new state.
+// live connection timing the hub already tracks, and RelayKey, a hash of the
+// hub's own connection ID — no secrets, no new state.
 type FleetClanker struct {
 	// RelayKey tells two relays of the same contributor apart on the page. It
 	// is a hash of the connection ID, which itself stays in the hub, so it

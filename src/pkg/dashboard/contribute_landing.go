@@ -6356,8 +6356,8 @@ function clankerBodySections(blocks){
 // ccOpenPanes exactly as the inline code did.
 function clankerCardHTML(c){
   var user=c.github_username||c.contributor_id||'contributor agent';
-  // Row key: the data-clanker attribute and the pane's open-state key. Declared
-  // first because the pane block below reads it; a later var left it undefined
+  // Row key: the data-clanker attribute, and paneKey's fallback. Both are declared
+  // first because the pane block below reads paneKey; a later var left it undefined
   // there, so an open pane closed on every 4-second poll.
   var key=(c.github_username||c.contributor_id||'').toLowerCase();
   // Open panels are remembered per relay: one person can have many connected.
