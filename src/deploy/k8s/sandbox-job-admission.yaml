@@ -48,16 +48,20 @@
 #  - CREATE, UPDATE and DELETE only of Jobs named hive-kick-* and labelled
 #    app.kubernetes.io/managed-by=hive-kubejob. An UPDATE (the resume patch)
 #    must leave the pod template unchanged.
-#  - On CREATE, the rules above, and: no hostPort, added capability, unmasked
-#    /proc, Unconfined seccomp or AppArmor profile, or Windows HostProcess;
+#  - On CREATE, the rules above, and: no hostPort (the hostNetwork opt-in lifts
+#    this); no added capability, unmasked /proc, Unconfined seccomp or AppArmor
+#    profile (field or the older pod annotation), SELinux user, role or type
+#    outside Pod Security Baseline, or Windows HostProcess (the privileged
+#    opt-in lifts these); no host on a probe or lifecycle hook, because the
+#    kubelet sends those requests from the node, past any NetworkPolicy;
 #    volumes only of type emptyDir or an allowed claim; environment values only
 #    from allowed Secrets or the Job's own bridge token Secret (the Secret of
 #    the Job's name), never from a ConfigMap; pod labels only hive's own, the
 #    Job controller's, and the allowed ones.
 #
 # What it does NOT limit: the command, imagePullSecrets, node placement, the
-# runtime class, resources, pod annotations, and the value of the
-# hive.kubestellar.io/agent label. Do not write an egress allow rule that
+# runtime class, resources, pod annotations other than AppArmor's, and the value
+# of the hive.kubestellar.io/agent label. Do not write an egress allow rule that
 # trusts only that label.
 #
 # Hive checks the policy is live: at boot and before kicks it sends a
@@ -108,10 +112,25 @@ spec:
       expression: "object.spec.template.spec"
     - name: podLabels
       expression: "has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) ? object.spec.template.metadata.labels : {}"
+    - name: podAnnotations
+      expression: "has(object.spec.template.metadata) && has(object.spec.template.metadata.annotations) ? object.spec.template.metadata.annotations : {}"
     - name: podVolumes
       expression: "has(variables.podSpec.volumes) ? variables.podSpec.volumes : []"
     - name: allContainers
       expression: "variables.podSpec.containers + (has(variables.podSpec.initContainers) ? variables.podSpec.initContainers : [])"
+    - name: seLinuxOptions
+      expression: >-
+        (has(variables.podSpec.securityContext) && has(variables.podSpec.securityContext.seLinuxOptions) ? [variables.podSpec.securityContext.seLinuxOptions] : []) +
+        variables.allContainers.filter(c, has(c.securityContext) && has(c.securityContext.seLinuxOptions)).map(c, c.securityContext.seLinuxOptions)
+    - name: probes
+      expression: >-
+        variables.allContainers.filter(c, has(c.livenessProbe)).map(c, c.livenessProbe) +
+        variables.allContainers.filter(c, has(c.readinessProbe)).map(c, c.readinessProbe) +
+        variables.allContainers.filter(c, has(c.startupProbe)).map(c, c.startupProbe)
+    - name: hooks
+      expression: >-
+        variables.allContainers.filter(c, has(c.lifecycle) && has(c.lifecycle.postStart)).map(c, c.lifecycle.postStart) +
+        variables.allContainers.filter(c, has(c.lifecycle) && has(c.lifecycle.preStop)).map(c, c.lifecycle.preStop)
   validations:
     - expression: >-
         !variables.fromHive ||
@@ -143,6 +162,22 @@ spec:
             (!has(variables.podSpec.securityContext.appArmorProfile) || variables.podSpec.securityContext.appArmorProfile.type != 'Unconfined') &&
             (!has(variables.podSpec.securityContext.windowsOptions) || !has(variables.podSpec.securityContext.windowsOptions.hostProcess) || variables.podSpec.securityContext.windowsOptions.hostProcess == false))))
       message: "a sandbox Job may not run a privileged container, add capabilities, unmask /proc, use an Unconfined profile or a HostProcess container unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || 'privileged' in variables.optIns ||
+        variables.seLinuxOptions.all(o,
+          (!has(o.type) || o.type in ['', 'container_t', 'container_init_t', 'container_kvm_t', 'container_engine_t']) &&
+          (!has(o.user) || o.user == '') && (!has(o.role) || o.role == ''))
+      message: "a sandbox Job may not set an SELinux user, role or non-container type unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged"
+    - expression: >-
+        !variables.fromHive || variables.notCreate || 'privileged' in variables.optIns ||
+        variables.podAnnotations.all(k, !k.startsWith('container.apparmor.security.beta.kubernetes.io/') ||
+          variables.podAnnotations[k] == 'runtime/default' || variables.podAnnotations[k].startsWith('localhost/'))
+      message: "a sandbox Job may not turn AppArmor off through a pod annotation unless the namespace annotation hivecommons.dev/sandbox-job-allow lists privileged"
+    - expression: >-
+        !variables.fromHive || variables.notCreate ||
+        (variables.probes.all(h, (!has(h.httpGet) || !has(h.httpGet.host) || h.httpGet.host == '') && (!has(h.tcpSocket) || !has(h.tcpSocket.host) || h.tcpSocket.host == '')) &&
+         variables.hooks.all(h, (!has(h.httpGet) || !has(h.httpGet.host) || h.httpGet.host == '') && (!has(h.tcpSocket) || !has(h.tcpSocket.host) || h.tcpSocket.host == '')))
+      message: "a sandbox Job may not set a host on a probe or lifecycle hook"
     - expression: >-
         !variables.fromHive || variables.notCreate ||
         variables.podVolumes.all(v, has(v.emptyDir) ||

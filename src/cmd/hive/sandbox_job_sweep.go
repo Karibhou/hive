@@ -157,14 +157,23 @@ var newJobAdmissionVerifier = func() jobAdmissionVerifier { return &kubejob.Laun
 
 // sandboxJobAdmissionRequired reports whether any Job-runtime agent refuses
 // its kicks when the Job admission policy is not enforced, that is, does not
-// set job.admission_policy: warn.
+// set job.admission_policy: warn. With no such agent the global setting
+// answers, because an agent added later inherits it.
 func sandboxJobAdmissionRequired(cfg *config.Config) bool {
+	jobAgents := false
 	for _, a := range cfg.Agents {
-		if a.SandboxRuntime(cfg.AgentSandbox) == cruxconfig.SandboxRuntimeJob && a.SandboxJob(cfg.AgentSandbox).RequiresAdmissionPolicy() {
+		if a.SandboxRuntime(cfg.AgentSandbox) != cruxconfig.SandboxRuntimeJob {
+			continue
+		}
+		if a.SandboxJob(cfg.AgentSandbox).RequiresAdmissionPolicy() {
 			return true
 		}
+		jobAgents = true
 	}
-	return false
+	if jobAgents {
+		return false
+	}
+	return cfg.AgentSandbox.Job == nil || cfg.AgentSandbox.Job.RequiresAdmissionPolicy()
 }
 
 // startSandboxJobAdmissionCheck probes, in the background, that the policy

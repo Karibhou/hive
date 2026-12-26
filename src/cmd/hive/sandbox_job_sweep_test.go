@@ -243,6 +243,11 @@ func TestSandboxJobAdmissionCheckAtBoot(t *testing.T) {
 
 	warnOnly := jobSweepConfig()
 	warnOnly.AgentSandbox.Job = &config.SandboxJobConfig{AdmissionPolicy: "warn"}
+	globalOnly := &config.Config{}
+	globalOnly.AgentSandbox.Runtime = "job"
+	globalWarn := &config.Config{}
+	globalWarn.AgentSandbox.Runtime = "job"
+	globalWarn.AgentSandbox.Job = &config.SandboxJobConfig{AdmissionPolicy: "warn"}
 	for _, tc := range []struct {
 		name string
 		cfg  *config.Config
@@ -252,6 +257,8 @@ func TestSandboxJobAdmissionCheckAtBoot(t *testing.T) {
 		{"enforced", jobSweepConfig(), nil, "level=INFO"},
 		{"missing", jobSweepConfig(), errors.New("probe admitted"), "level=ERROR"},
 		{"missing, warn only", warnOnly, errors.New("probe admitted"), "level=WARN"},
+		{"missing, no Job agent yet", globalOnly, errors.New("probe admitted"), "level=ERROR"},
+		{"missing, no Job agent yet, warn only", globalWarn, errors.New("probe admitted"), "level=WARN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			newJobAdmissionVerifier = func() jobAdmissionVerifier { return fakeJobAdmissionVerifier{err: tc.err} }

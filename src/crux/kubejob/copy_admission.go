@@ -31,17 +31,18 @@ const (
 	// carries neither hive's label nor an owner, so the policy's first rule
 	// denies it.
 	copyAdmissionProbeName = "hive-copy-admission-probe"
-	// copyAdmissionRecheckInterval bounds how long a pass is trusted. A copy
+	// admissionRecheckInterval bounds how long a pass of either admission
+	// check (copy_admission.go, job_admission.go) is trusted. A copy
 	// kick after it probes again, so a policy, binding or namespace label
 	// removed while hive runs refuses copy mode within this window instead of
 	// at the next restart.
-	copyAdmissionRecheckInterval = 5 * time.Minute
+	admissionRecheckInterval = 5 * time.Minute
 )
 
 // copyAdmissionVerified maps "<api server>|<namespace>" keys whose probe the
 // policy denied to the time of that pass. Only a pass is remembered, so a
 // spoke whose operator installs the policy later needs no restart, and a pass
-// older than copyAdmissionRecheckInterval is probed again, so one whose
+// older than admissionRecheckInterval is probed again, so one whose
 // operator removes it is caught within that window.
 var copyAdmissionVerified sync.Map
 
@@ -60,7 +61,7 @@ func (l *Launcher) VerifyCopyAdmission(ctx context.Context) error {
 }
 
 // verifyCopyAdmission is VerifyCopyAdmission for a known namespace, with a
-// pass cached per API server and namespace for copyAdmissionRecheckInterval.
+// pass cached per API server and namespace for admissionRecheckInterval.
 func (l *Launcher) verifyCopyAdmission(ctx context.Context, ns string) error {
 	key := l.APIServer + "|" + ns
 	now := l.now()
@@ -76,14 +77,14 @@ func (l *Launcher) verifyCopyAdmission(ctx context.Context, ns string) error {
 }
 
 // admissionPassFresh reports whether cache holds a pass for key younger than
-// copyAdmissionRecheckInterval, dropping one that expired or lies in the
+// admissionRecheckInterval, dropping one that expired or lies in the
 // future.
 func admissionPassFresh(cache *sync.Map, key string, now time.Time) bool {
 	v, ok := cache.Load(key)
 	if !ok {
 		return false
 	}
-	if passed, ok := v.(time.Time); ok && now.Sub(passed) < copyAdmissionRecheckInterval && !now.Before(passed) {
+	if passed, ok := v.(time.Time); ok && now.Sub(passed) < admissionRecheckInterval && !now.Before(passed) {
 		return true
 	}
 	cache.Delete(key)

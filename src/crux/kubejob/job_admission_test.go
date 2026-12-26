@@ -73,7 +73,7 @@ func TestJobAdmissionWarnOnlyRunsTheKick(t *testing.T) {
 }
 
 // TestJobAdmissionPassIsCachedAndExpires: a pass is trusted only for
-// copyAdmissionRecheckInterval, so removing the policy refuses kicks without
+// admissionRecheckInterval, so removing the policy refuses kicks without
 // a restart.
 func TestJobAdmissionPassIsCachedAndExpires(t *testing.T) {
 	api := newFakeAPI()
@@ -91,7 +91,7 @@ func TestJobAdmissionPassIsCachedAndExpires(t *testing.T) {
 		t.Fatalf("probes inside the recheck window = %d, want 1", api.jobProbes)
 	}
 	api.jobProbeAdmitted = true
-	now = now.Add(copyAdmissionRecheckInterval + time.Second)
+	now = now.Add(admissionRecheckInterval + time.Second)
 	if err := l.VerifyJobAdmission(context.Background()); err == nil || !strings.Contains(err.Error(), "was admitted") {
 		t.Fatalf("check after the recheck window with the policy gone = %v, want a refusal", err)
 	}
@@ -204,6 +204,7 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 		}
 	}
 
+	type edit = func(map[string]any)
 	setPod := func(key string, value any) func(map[string]any) {
 		return func(m map[string]any) { jobPodSpecOf(m)[key] = value }
 	}
@@ -217,9 +218,21 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 	setContainer := func(field, key string, value any) func(map[string]any) {
 		return func(m map[string]any) { jobContainerOf(m, field)[key] = value }
 	}
-	type edit = func(map[string]any)
 	hostPath := addVolume(map[string]any{"hostPath": map[string]any{"path": "/"}})
 	privileged := setContainer("containers", "securityContext", map[string]any{"privileged": true})
+	seLinux := func(key, value string) map[string]any {
+		return map[string]any{"seLinuxOptions": map[string]any{key: value}}
+	}
+	appArmor := func(profile string) edit {
+		return func(m map[string]any) {
+			tmpl, _ := specOf(m)["template"].(map[string]any)
+			tmpl["metadata"].(map[string]any)["annotations"] = map[string]any{"container.apparmor.security.beta.kubernetes.io/kick": profile}
+		}
+	}
+	// handler is a probe or a lifecycle hook that connects to host.
+	handler := func(action, host string) map[string]any {
+		return map[string]any{action: map[string]any{"host": host, "port": 80}}
+	}
 	automount := setPod("automountServiceAccountToken", true)
 
 	creates := map[string]edit{
@@ -255,11 +268,45 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 		"sibling repository":       setContainer("initContainers", "image", "ghcr.io/hivecommons/hive-evil@sha256:"+strings.Repeat("a", 64)),
 		"extra pod label":          func(m map[string]any) { podLabelsOf(m)["app"] = "hive" },
 		"another Job's pod label":  func(m map[string]any) { podLabelsOf(m)[jobLabel] = "hive-kick-other" },
+		"SELinux type":             setContainer("containers", "securityContext", seLinux("type", "spc_t")),
+		"SELinux type, init":       setContainer("initContainers", "securityContext", seLinux("type", "spc_t")),
+		"SELinux type, pod":        setPod("securityContext", seLinux("type", "spc_t")),
+		"SELinux user":             setPod("securityContext", seLinux("user", "system_u")),
+		"SELinux role":             setPod("securityContext", seLinux("role", "system_r")),
+		"unconfined by annotation": appArmor("unconfined"),
+		"liveness httpGet host":    setContainer("containers", "livenessProbe", handler("httpGet", "10.0.0.1")),
+		"readiness tcpSocket host": setContainer("containers", "readinessProbe", handler("tcpSocket", "10.0.0.1")),
+		"startup host, init":       setContainer("initContainers", "startupProbe", handler("httpGet", "10.0.0.1")),
+		"postStart host":           setContainer("containers", "lifecycle", map[string]any{"postStart": handler("httpGet", "10.0.0.1")}),
+		"preStop host":             setContainer("containers", "lifecycle", map[string]any{"preStop": handler("tcpSocket", "10.0.0.1")}),
 		"manual selector":          func(m map[string]any) { specOf(m)["manualSelector"] = true },
 	}
 	for name, edit := range creates {
 		if admittedIn(t, progs, base, hive, "CREATE", "jobs", mutate(t, claimJob, edit), nil) {
 			t.Errorf("%s: admitted, want denied", name)
+		}
+	}
+
+	// What Pod Security Baseline allows next to those stays allowed, and the
+	// privileged opt-in lifts the confinement rules but not the probe one.
+	optedIn := with(map[string]string{p + "allow": "privileged"})
+	for name, c := range map[string]struct {
+		ns   map[string]string
+		edit edit
+		want bool
+	}{
+		"container SELinux type":          {base, setPod("securityContext", seLinux("type", "container_t")), true},
+		"SELinux level":                   {base, setPod("securityContext", seLinux("level", "s0:c1,c2")), true},
+		"default AppArmor annotation":     {base, appArmor("runtime/default"), true},
+		"localhost AppArmor profile":      {base, appArmor("localhost/kick"), true},
+		"probe without a host":            {base, setContainer("containers", "livenessProbe", handler("httpGet", "")), true},
+		"exec hook":                       {base, setContainer("containers", "lifecycle", map[string]any{"preStop": map[string]any{"exec": map[string]any{}}}), true},
+		"SELinux type, privileged":        {optedIn, setPod("securityContext", seLinux("type", "spc_t")), true},
+		"unconfined AppArmor, privileged": {optedIn, appArmor("unconfined"), true},
+		"probe host, privileged":          {optedIn, setContainer("containers", "livenessProbe", handler("httpGet", "10.0.0.1")), false},
+	} {
+		if got := admittedIn(t, progs, c.ns, hive, "CREATE", "jobs", mutate(t, claimJob, c.edit), nil); got != c.want {
+			t.Errorf("%s: admitted = %v, want %v", name, got, c.want)
 		}
 	}
 
