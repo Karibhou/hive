@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-26 (v6.437.0)
+
+### Added
+
+- The admin MCP's `stage_tracker_read` takes every sort of the Activity Monitor and its Group menu, so anything the monitor can show can also be asked over MCP ([#27195](https://github.com/hivecommons/hive/issues/27195)).
+
 ## 2026-12-26 (v6.436.0)
 
 ### Added
