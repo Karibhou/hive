@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
 	"slices"
 	"testing"
@@ -33,6 +34,45 @@ func TestSessionPublishPushesWorkflowsOnlyForOwner(t *testing.T) {
 		if !slices.Equal(rt.workflows, tc.want) {
 			t.Errorf("/publish-request by %s: workflows = %v, want %v", tc.caller.user, rt.workflows, tc.want)
 		}
+	}
+}
+
+// A session saved before the hive kept its sharing history may have been
+// shared and unshared again, so an owner's publish of it stays off the
+// Workflows tier, also after a later PATCH (#26983).
+func TestSessionPublishNeverPushesWorkflowsWithoutSharingHistory(t *testing.T) {
+	// The record as an older hive wrote it: private now, no never_shared key.
+	var old sessionRecord
+	if err := json.Unmarshal([]byte(`{"shared":false}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	forget := func(r *sessionRecord) { r.Shared, r.NeverShared = old.Shared, old.NeverShared }
+
+	e, _, p := newPushTestEnv(t, publishOn())
+	id := e.create(t, callerOwner, "spec")
+	if _, _, err := e.s.sessionStoreOrNil().update(id, forget); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.do(t, callerOwner, "PATCH", "/api/sessions/"+id, map[string]any{"shared": false}); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	if rec := e.publishReq(t, callerOwner, id, pushOnlyBody(), nil); rec.Code != http.StatusCreated {
+		t.Fatalf("/publish by the owner = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if !slices.Equal(p.workflows, []bool{false}) {
+		t.Errorf("/publish without sharing history: workflows = %v, want [false]", p.workflows)
+	}
+
+	e2, _, rt := newPublishRequestEnv(t, publishOn())
+	id = e2.create(t, callerOwner, "spec")
+	if _, _, err := e2.s.sessionStoreOrNil().update(id, forget); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e2.publishRequestReq(t, callerOwner, id, `{"name":"plan"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("/publish-request by the owner = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	if !slices.Equal(rt.workflows, []bool{false}) {
+		t.Errorf("/publish-request without sharing history: workflows = %v, want [false]", rt.workflows)
 	}
 }
 

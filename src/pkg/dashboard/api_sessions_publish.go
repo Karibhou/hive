@@ -148,9 +148,10 @@ type sessionBranchPusher interface {
 // .github/workflows/: only when a hive owner publishes a session that was
 // never shared. Every read-write user may type into a shared session, so its
 // branch is not the owner's word alone, and unsharing it does not change what
-// could have been written while it was (#26983).
+// could have been written while it was (#26983). A record from before
+// NeverShared was kept has no sharing history, so it is refused too.
 func sessionMayPushWorkflows(actor sessionActor, rec sessionRecord) bool {
-	return actor.owner && !rec.Shared && !rec.EverShared
+	return actor.owner && !rec.Shared && rec.NeverShared
 }
 
 // sessionPushedBranch is the branch a publish pushed.

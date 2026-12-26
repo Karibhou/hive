@@ -58,6 +58,11 @@ const (
 	userSessionPushDirPrefix = ".hive-push-"
 )
 
+// userSessionWorkflowRefusalPattern matches GitHub's refusal of an App-token
+// push that changes .github/workflows/. It is the same pattern as pkg/github's
+// WorkflowPermissionRefusalPattern, which crux cannot import.
+var userSessionWorkflowRefusalPattern = regexp.MustCompile("(?i)refusing to allow a github app to create or update workflow|without [`']?workflows[`']? permission")
+
 // userSessionPushBundleScript (run as the session uid:sessions gid) writes a
 // bundle of the session's own branch of the shared clone to stdout: $1 the
 // clone, $2 the session branch. It runs no hook and no fsmonitor and holds no
@@ -242,7 +247,7 @@ func (r *UserSessionRuntime) PushSessionBranch(ctx context.Context, id, repo str
 	_ = os.Remove(cred)
 	if err != nil {
 		err = outputErr("git push "+branch+" to "+repo, err, out)
-		if strings.Contains(string(out), "without `workflows` permission") {
+		if userSessionWorkflowRefusalPattern.Match(out) {
 			err = fmt.Errorf("%s changes files under .github/workflows/, and the hive's token may not push those. The hive pushes them only when a hive owner publishes a session that was never shared and its GitHub App has the Workflows: write permission. Otherwise push the branch yourself with a login that may change workflows, then publish again: %w", branch, err)
 		}
 		return "", err
