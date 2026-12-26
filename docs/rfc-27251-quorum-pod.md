@@ -134,7 +134,20 @@ request to `/healthz` needs no token, so it proves only that Quorum is up.
 Hive has `create` on Secrets and no `get`, by design. After a restart it cannot
 recover the token of a running Quorum, so it replaces it:
 
-1. List Jobs with hive's `managed-by` label and delete every `hive-quorum-*`.
+1. Take a namespaced ownership claim, so that only one hive process manages
+   Quorum. Hosted spokes roll with `maxSurge: 1` and `maxUnavailable: 0`
+   (`src/pkg/hub/saas_provision.go`), so during a rollout the old process is
+   still serving when the new one starts, and this sequence must not assume a
+   single manager: a process that is being replaced must stop creating Quorum
+   Jobs, the new one waits for it, and the claim is held across the whole
+   delete-and-create sequence, because list-then-create is not atomic and two
+   processes would otherwise each create a Job on the same bot token. Then list
+   Jobs with hive's `managed-by` label and delete every `hive-quorum-*`. The
+   claim mechanism, and any RBAC it needs, is decided in slice 4; a new verb
+   there would change the roles row in "What exists today", and refusing pod
+   mode while two hive processes overlap is the fallback if no claim is
+   acceptable. The plain `src/deploy/k8s` Deployment uses `Recreate`, so its
+   pods never overlap.
 2. Wait until their pods are gone. Quorum holds a Discord gateway session, and
    a second one on the same bot token would receive the same `/hive join`.
 3. Create, resume and dial the new Job, then update the client's address.
@@ -170,7 +183,13 @@ and `TZ`.
 Hive probes both policies with a server-side dry run before it creates
 anything. A policy from before this change denies `hive-quorum-*` outright, so
 an outdated copy fails closed. The probe should send a `hive-quorum-*` Job that
-breaks one of the new rules, so that a pass proves the new rules exist.
+breaks one of the new rules and require that rule's own denial message, not
+only the policy's name, so that a pass proves the new rule exists. The existing
+copy probe accepts any denial that carries the policy's name
+(`deniedByCopyAdmission` in `src/crux/kubejob/copy_admission.go`), and an
+outdated policy returns exactly that for a rule-breaking `hive-quorum-*` Job;
+built the same way, the Quorum probe would pass against it and the failure
+would appear only at the real create.
 
 ## Open questions, with recommendations
 
@@ -241,10 +260,14 @@ listeners. It adds a second container to the admission rules.
 
 **Worth doing, but separately.** It helps every hive, including those not on
 Kubernetes, and needs none of the machinery here. The image already has the
-pattern: the reviewer CLI runs as its own `hive-turn` user. The work is a user
-for Quorum, secret files that user can read, and a way for hive to stop a
-process it does not own. It should be its own issue and should not block this
-one.
+pattern, conditionally: with per-agent UID isolation on, the reviewer CLI runs
+as its own `hive-turn` user, but without it `ReviewerTurnExecUser` in
+`src/pkg/dashboard/reviewer_turn.go` returns an empty spec and the CLI runs as
+the hive uid. A Quorum user would rest on the same setting and the same
+entrypoint provisioning, so the child-process mode without isolation still runs
+Quorum as the hive uid. The work is a user for Quorum, secret files that user
+can read, and a way for hive to stop a process it does not own. It should be
+its own issue and should not block this one.
 
 ## Config
 
@@ -280,7 +303,9 @@ on the decisions below.
 3. **Admission.** Extend both policies and the probe for `hive-quorum-*`, with
    policy tests for each row of the table above. Needs #27252 merged.
 4. **The pod runner.** The manifest, the Secret, the policy, and replacement on
-   boot and failure, against a fake API server.
+   boot and failure, against a fake API server. This slice also decides the
+   ownership claim that keeps a surge rollout to one manager, and any RBAC it
+   needs.
 5. **Config, gate and documentation.** `meetings.quorum.mode`, the gate at boot
    and on every write, and the operator guide. The mode becomes reachable only
    here.
