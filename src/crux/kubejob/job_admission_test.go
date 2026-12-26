@@ -100,15 +100,17 @@ func TestJobAdmissionPassIsCachedAndExpires(t *testing.T) {
 	}
 }
 
-// podSpecOf, containerOf and podLabelsOf reach into a Job manifest.
-func podSpecOf(m map[string]any) map[string]any {
+// jobPodSpecOf, jobContainerOf and podLabelsOf reach into a Job manifest.
+// They are not the podSpecOf/containerOf from relays_test.go and copy_test.go:
+// those take a *testing.T and unwrap JSON, these index the decoded manifest.
+func jobPodSpecOf(m map[string]any) map[string]any {
 	tmpl, _ := specOf(m)["template"].(map[string]any)
 	pod, _ := tmpl["spec"].(map[string]any)
 	return pod
 }
 
-func containerOf(m map[string]any, field string) map[string]any {
-	list, _ := podSpecOf(m)[field].([]any)
+func jobContainerOf(m map[string]any, field string) map[string]any {
+	list, _ := jobPodSpecOf(m)[field].([]any)
 	c, _ := list[0].(map[string]any)
 	return c
 }
@@ -203,17 +205,17 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 	}
 
 	setPod := func(key string, value any) func(map[string]any) {
-		return func(m map[string]any) { podSpecOf(m)[key] = value }
+		return func(m map[string]any) { jobPodSpecOf(m)[key] = value }
 	}
 	addVolume := func(v map[string]any) func(map[string]any) {
 		return func(m map[string]any) {
 			v["name"] = "extra"
-			list, _ := podSpecOf(m)["volumes"].([]any)
-			podSpecOf(m)["volumes"] = append(list, v)
+			list, _ := jobPodSpecOf(m)["volumes"].([]any)
+			jobPodSpecOf(m)["volumes"] = append(list, v)
 		}
 	}
 	setContainer := func(field, key string, value any) func(map[string]any) {
-		return func(m map[string]any) { containerOf(m, field)[key] = value }
+		return func(m map[string]any) { jobContainerOf(m, field)[key] = value }
 	}
 	type edit = func(map[string]any)
 	hostPath := addVolume(map[string]any{"hostPath": map[string]any{"path": "/"}})
@@ -241,7 +243,7 @@ func TestJobAdmissionPolicyCEL(t *testing.T) {
 		"undeclared claim":         addVolume(map[string]any{"persistentVolumeClaim": map[string]any{"claimName": "other"}}),
 		"another service account":  setPod("serviceAccountName", "admin"),
 		"mounted token":            automount,
-		"token left to default":    func(m map[string]any) { delete(podSpecOf(m), "automountServiceAccountToken") },
+		"token left to default":    func(m map[string]any) { delete(jobPodSpecOf(m), "automountServiceAccountToken") },
 		"envFrom undeclared":       setContainer("containers", "envFrom", []any{map[string]any{"secretRef": map[string]any{"name": "hive-secrets"}}}),
 		"envFrom undeclared, init": setContainer("initContainers", "envFrom", []any{map[string]any{"secretRef": map[string]any{"name": "hive-secrets"}}}),
 		"envFrom ConfigMap":        setContainer("containers", "envFrom", []any{map[string]any{"configMapRef": map[string]any{"name": "hive-config"}}}),

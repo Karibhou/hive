@@ -261,7 +261,7 @@ func TestSandboxJobAdmissionCheckAtBoot(t *testing.T) {
 			}
 			testutil.Eventually(t, 10*time.Second, func() bool {
 				return strings.Contains(logBuf.String(), tc.want)
-			}, "boot check never logged at "+tc.want)
+			}, "boot check never logged at %s", tc.want)
 		})
 	}
 }
