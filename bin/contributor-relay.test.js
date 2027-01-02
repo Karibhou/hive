@@ -37,6 +37,7 @@ const RELAY_PATH = path.join(__dirname, 'contributor-relay.js');
 // bash and no WebSocket are ever touched.
 // ---------------------------------------------------------------------------
 
+// setup-only: its throws and asserts are stubbed CLI failures and harness misuse, never a verdict on the relay (#29632)
 function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '--allow-all', backendPermShell = null, model = '', reasoningEffort = '', cliStates = ['ready'], procAlive = true, mode = 'interactive', execFileResult = null, statusFile = null, paneText = null, env = null, cliVersion = null, attachedClients = false, attachedIdleMs = 0, clientActivityRaw = null, listClientsThrows = false, prMeta = null, sessionMissing = false, sessionProbeTimeout = false, newSessionFails = false, newSessionError = null, gitStatus = '', gitReplies = null, ghIssueEditFailures = 0, subIssuesSummary = null, mlxPreflightError = null, forgejoResponse = null, issueComments = null } = {}) {
   const commands = [];
   const tmuxNewSessions = [];
@@ -21941,12 +21942,12 @@ test('auto-update: flag off means no fetch at all', () => {
 
 // Test: flag on enables the feature
 test('auto-update: flag on enables the feature', () => {
-  const relay = loadRelay({ backend: 'claude' });
-  process.env.HIVE_RELAY_AUTO_UPDATE = '1';
-  // Need to re-evaluate but the constant is set at module load time
-  // So we test the logic by checking the constant after setting env
-  // Since the module is already loaded, we test the function behavior
-  teardown(relay);
+  // The flag is read once, at module load, so it has to be in the env
+  // loadRelay() requires the relay under.
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_RELAY_AUTO_UPDATE: '1' } });
+  try {
+    assert.strictEqual(relay.AUTO_UPDATE_ENABLED, true, 'HIVE_RELAY_AUTO_UPDATE=1 should enable auto-update');
+  } finally { teardown(relay); }
 });
 
 // Test: behind and clean updates and re-execs once
@@ -22014,7 +22015,8 @@ test('auto-update: same-sha loop guard stops a second re-exec', () => {
 // respawn code, and spawns nothing. The forwarding parent's side of that
 // protocol is covered with real processes in bin/lib/contributor-relay-reexec.test.js.
 test('auto-update: a re-exec under a forwarding parent hands back instead of stacking another', () => {
-  const relay = loadRelay({ backend: 'claude' });
+  // With the flag off checkAndApplyUpdate() returns false before its re-exec guard.
+  const relay = loadRelay({ backend: 'claude', env: { HIVE_RELAY_AUTO_UPDATE: '1' } });
   const { RELAY_REEXEC_EXIT_CODE, RELAY_REEXEC_PARENT_ENV } = require('./lib/contributor-relay-reexec.js');
   const exits = [];
   relay.__setExitProcess(code => { exits.push(code); });
