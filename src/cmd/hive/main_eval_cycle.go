@@ -13,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/toolapprove"
 	"github.com/hivecommons/hive/pkg/advisory"
+	"github.com/hivecommons/hive/pkg/agentlimitsalert"
 	"github.com/hivecommons/hive/pkg/beads"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -1561,7 +1562,7 @@ func runEvalCycle(
 	// dashboard banner level with the runtime's BackendAuth marks.
 	dashSrv.ReconcileClaudeLoginRevokedAlert(agentMgr.AllStatuses())
 	reconcileClaudeSharedLoginUnsavedAlert(dashSrv, agentMgr)
-	reconcileAgentResourceLimitsAlert(dashSrv, agentMgr)
+	agentlimitsalert.Reconcile(dashSrv, agentMgr)
 
 	// Epoch captured before reading agent/governor state so a mutation that
 	// lands mid-build (restart-count/budget reset) drops this snapshot instead
