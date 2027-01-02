@@ -89,8 +89,13 @@ func loadBuzzsawConfig() (buzzsawConfig, string) {
 // buzzsawPanelResponse is the /api/buzzsaw/panel payload. Panel is Buzzsaw's
 // /v1/panel document passed through unchanged.
 type buzzsawPanelResponse struct {
-	Enabled        bool            `json:"enabled"`
-	State          string          `json:"state"`
+	Enabled bool   `json:"enabled"`
+	State   string `json:"state"`
+	// Configured is true when HIVE_BUZZSAW_URL is set but invalid: the state
+	// is "disabled" either way, and only this flag tells a hive that never
+	// set the URL (the page hides the card, #29630) from one whose setting
+	// needs fixing (the card stays and shows the message).
+	Configured     bool            `json:"configured,omitempty"`
 	Message        string          `json:"message"`
 	Stale          bool            `json:"stale"`
 	FetchedAt      string          `json:"fetched_at,omitempty"`
@@ -126,10 +131,12 @@ func (b *buzzsawRuntime) snapshot() buzzsawPanelResponse {
 	cfg, cfgErr := loadBuzzsawConfig()
 	if !cfg.enabled() {
 		msg := "Buzzsaw is not configured. Set " + envBuzzsawURL + " to the base URL of a running `buzzsaw serve` to show CI merge rate, cost per merged PR and recommendations here."
+		configured := false
 		if cfgErr != "" {
+			configured = true
 			msg = cfgErr + ". The Buzzsaw panel stays off until it is fixed."
 		}
-		return buzzsawPanelResponse{State: buzzsawStateDisabled, Message: msg}
+		return buzzsawPanelResponse{Configured: configured, State: buzzsawStateDisabled, Message: msg}
 	}
 
 	now := b.clock()

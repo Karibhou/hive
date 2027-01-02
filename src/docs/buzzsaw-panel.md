@@ -2,7 +2,7 @@
 
 An opt-in, read-only card in the dashboard's **Throughput** section that shows how much CI each merged PR costs and what to fix first. It is fed by [Buzzsaw](https://github.com/hivecommons/buzzsaw) (v0.3 or later), a deterministic CI measurement tool. The panel reads Buzzsaw's `serve` JSON API only; Hive never runs Buzzsaw for you and no agent is involved.
 
-It is off by default and never required. Nothing is fetched until you set `HIVE_BUZZSAW_URL`.
+It is off by default and never required. Nothing is fetched until you set `HIVE_BUZZSAW_URL`, and with the variable unset the Throughput section shows no Buzzsaw card at all.
 
 ## Enable it
 
@@ -44,7 +44,7 @@ With Buzzsaw enabled, the Throughput section also has a flow chart of the CI min
 
 The card shows a plain message, never a toast or an error:
 
-- **Not configured:** says how to enable it. No outbound call is made.
+- **Not configured:** with `HIVE_BUZZSAW_URL` unset there is no card and no gap where it would be (hivecommons/hive#29630); the setup steps stay in this document. No outbound call is made. A URL that is set but invalid keeps the card and says what to fix.
 - **Loading:** the first reading can take a few minutes while Buzzsaw pages GitHub.
 - **Unreachable:** says Buzzsaw could not be reached and when the next try is. If an earlier reading exists, it stays on screen marked as the last good reading.
 

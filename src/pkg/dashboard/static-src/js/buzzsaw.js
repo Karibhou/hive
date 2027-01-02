@@ -1,7 +1,9 @@
     // ── Buzzsaw CI panel (Throughput section, #24523) ────────────────────────
     // Reads /api/buzzsaw/panel, which proxies Buzzsaw's read-only serve API and
     // caches it server-side. Opt-in: the server answers state "disabled" until
-    // HIVE_BUZZSAW_URL is set. No toasts: every state renders inline.
+    // HIVE_BUZZSAW_URL is set, and with the URL unset the card stays hidden
+    // (#29630); only a set-but-invalid URL shows a disabled message. No toasts:
+    // every other state renders inline.
     const BZ_DEFAULT_REFRESH_MS = 10 * 60 * 1000;
     const BZ_LOADING_RETRY_MS = 30 * 1000;
     const BZ_MIN_REFRESH_MS = 60 * 1000;
@@ -108,6 +110,16 @@
     function renderBuzzsawPanel(dto) {
       const el = document.getElementById('buzzsaw-card');
       if (!el) return;
+      // A hive that never set HIVE_BUZZSAW_URL shows no card at all, not a
+      // card saying Buzzsaw is off (#29630); the element starts hidden in the
+      // HTML so nothing flashes while the first reading loads. A URL that is
+      // set but invalid keeps the card, so the operator sees what to fix.
+      if (dto && !dto.enabled && dto.state === 'disabled' && !dto.configured) {
+        el.hidden = true;
+        el.innerHTML = '';
+        return;
+      }
+      el.hidden = false;
       const head = '<div class="bz-head"><strong>Buzzsaw CI</strong><span class="dash-card-subtitle">read-only, from buzzsaw serve</span></div>';
       if (!dto || !dto.enabled || !dto.panel) {
         const state = dto && dto.state ? dto.state : 'disabled';

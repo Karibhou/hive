@@ -13,11 +13,13 @@ func TestBuzzsawPanelDisabledByDefault(t *testing.T) {
 	t.Setenv(envBuzzsawURL, "")
 	b := &buzzsawRuntime{inline: true}
 	r := b.snapshot()
-	if r.Enabled || r.State != buzzsawStateDisabled || !strings.Contains(r.Message, envBuzzsawURL) {
+	// An unset URL is the only "disabled" without Configured: the page hides
+	// the card outright instead of showing a not-configured message (#29630).
+	if r.Enabled || r.Configured || r.State != buzzsawStateDisabled || !strings.Contains(r.Message, envBuzzsawURL) {
 		t.Fatalf("%+v", r)
 	}
 	t.Setenv(envBuzzsawURL, "ftp://x")
-	if r := b.snapshot(); r.Enabled || !strings.Contains(r.Message, "http or https") {
+	if r := b.snapshot(); r.Enabled || !r.Configured || r.State != buzzsawStateDisabled || !strings.Contains(r.Message, "http or https") {
 		t.Fatalf("%+v", r)
 	}
 }
