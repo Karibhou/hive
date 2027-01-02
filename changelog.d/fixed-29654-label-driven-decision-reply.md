@@ -1,0 +1,1 @@
+- On a label-driven repository, a `/hive decision` posted together with the acceptance label now releases the issue on that decision instead of on the hive's recommendation, and a `/hive decision` posted after the release is recorded and answered; before, both were dropped without a reply ([#29654](https://github.com/hivecommons/hive/issues/29654)).

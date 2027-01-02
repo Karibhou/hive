@@ -931,6 +931,11 @@ On an opted-in repository the un-park sweep:
   park labels only; the same applies to `hive/already-done`, the configured
   `hub.contribute_already_done_label` and `hive/likely-done`), and also accepts them from collaborators with the GitHub
   **triage** role; `/hive help` gets a one-line reply pointing at the labels;
+- answers a waiting `/hive decision <text>` before the approval label, so a
+  decision posted together with the label releases the issue on your direction
+  and not on Hive's recommendation. A `/hive decision <text>` posted after the
+  release is recorded and answered too
+  ([#29654](https://github.com/hivecommons/hive/issues/29654));
 - never removes a park label a person added, nor `hold` / `do-not-merge`. When
   one of those is present the issue stays parked and Hive posts one
   "accepted, but still held by …" note naming the labels. When a person's park

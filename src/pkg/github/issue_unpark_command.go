@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -693,7 +694,7 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 			// lifted the park but left its notice (hivecommons/hive#23115);
 			// a parked one takes both through tryUnparkIssue below.
 			if !parked {
-				acted, err := c.tryNotParkedIssueCommand(ctx, repo, owner, repoName, issue, cutoff, labelDriven, result, opts.Audit)
+				acted, err := c.tryNotParkedIssueCommand(ctx, repo, owner, repoName, issue, cutoff, labelDriven, labelApproval, result, opts.Audit)
 				if acted || err != nil {
 					c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
 				}
@@ -890,7 +891,8 @@ func unparkTextsProposeOwnerStep(issue *gh.Issue, comments []*gh.IssueComment) b
 // repo there is no notice; without label approval configured there is no
 // label change either: commands get a pointer to the labels and prose assent
 // gets no hint. With label approval (hivecommons/hive#11313) a trusted
-// acceptance label is acted on first, and `/hive approve` / `/hive decision`
+// acceptance label is acted on first, unless a `/hive decision` is waiting for
+// its answer (hivecommons/hive#29654), and `/hive approve` / `/hive decision`
 // remove only the park labels the hive added itself.
 func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, labelDriven bool, la unparkLabelApproval, releasePolicy unparkReleasePolicy, profile *workflowmodel.Profile, result *IssueUnparkSweepResult, audit, closedAudit func(IssueUnparkEvent)) (bool, error) {
 	number := issue.GetNumber()
@@ -930,17 +932,33 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 		return acted, err
 	}
 
+	verbs := issueModelReplyVerbs(profile, issue)
+	parked := c.hasParkingLabel(issueLabelNames(issue.Labels))
+	var candidate *gh.IssueComment
+	var command unparkCommand
+	// decisionFirst is set when a `/hive decision` waits beside the label. The
+	// label alone releases the issue on the hive's recommendation, so the
+	// decision is answered instead: it releases the issue too, on the
+	// direction the maintainer wrote (hivecommons/hive#29654).
+	decisionFirst := false
 	if la.enabled {
-		acted, err := c.tryLabelApproval(ctx, displayRepo, owner, repo, issue, comments, la, result)
-		if err != nil || acted {
-			return acted, err
+		if parked {
+			if candidate, command, err = c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, labelDriven, verbs, true); err != nil {
+				return false, err
+			}
+			decisionFirst = candidate != nil && command.Kind == unparkCommandDecision
+		}
+		if !decisionFirst {
+			acted, err := c.tryLabelApproval(ctx, displayRepo, owner, repo, issue, comments, la, result)
+			if err != nil || acted {
+				return acted, err
+			}
 		}
 	}
-	if !c.hasParkingLabel(issueLabelNames(issue.Labels)) {
+	if !parked {
 		return false, nil
 	}
 
-	verbs := issueModelReplyVerbs(profile, issue)
 	// A person's comment after the hive's not-agent-work verdict puts the
 	// issue back in the queue (hivecommons/hive#18675).
 	if !labelDriven {
@@ -948,9 +966,10 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 			return acted, err
 		}
 	}
-	candidate, command, err := c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, labelDriven && la.enabled, verbs, true)
-	if err != nil {
-		return false, err
+	if !la.enabled {
+		if candidate, command, err = c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, false, verbs, true); err != nil {
+			return false, err
+		}
 	}
 	if candidate == nil {
 		return false, nil
@@ -1034,7 +1053,13 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 						return false, err
 					}
 				}
-				return c.unparkLabelDrivenCommand(ctx, displayRepo, owner, repo, issue, candidate, command, menu, result, audit)
+				var superseded []labelAttribution
+				if decisionFirst {
+					if superseded, err = c.parkLabelsSupersededByAcceptance(ctx, owner, repo, issue, la.policy); err != nil {
+						return false, err
+					}
+				}
+				return c.unparkLabelDrivenCommand(ctx, displayRepo, owner, repo, issue, candidate, command, menu, superseded, result, audit)
 			}
 		}
 		if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), body); err != nil {
@@ -1223,8 +1248,9 @@ func (c *Client) postLabelApprovalReply(ctx context.Context, owner, repo string,
 // label-driven repo with label approval configured (R5): it removes only the
 // park labels the hive itself added, adds the approval label unless an
 // external needs-human remains, and says which labels it left alone and who
-// added them.
-func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, menu unparkMenu, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
+// added them. superseded lists the lifecycle bot's park labels an acceptance
+// label on the issue lifts as well (parkLabelsSupersededByAcceptance).
+func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, menu unparkMenu, superseded []labelAttribution, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
 	number := issue.GetNumber()
 	labels := issueLabelNames(issue.Labels)
 	events, err := c.listIssueLabelEvents(ctx, owner, repo, number)
@@ -1235,8 +1261,16 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 	var kept []string
 	var stageLabels []string
 	acknowledge := true
+	var supersededNames, supersededNotes []string
+	for _, a := range superseded {
+		if err := c.removeIssueLabel(ctx, owner, repo, number, a.Label); err != nil {
+			return false, err
+		}
+		supersededNames = append(supersededNames, a.Label)
+		supersededNotes = append(supersededNotes, a.String())
+	}
 	for _, label := range labels {
-		if !c.isParkingLabel(label) {
+		if !c.isParkingLabel(label) || labelPresent(supersededNames, label) {
 			continue
 		}
 		ev, ok := lastLabeledEvent(events, label)
@@ -1296,7 +1330,7 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 	// The engine re-derives the stage from the labels left behind, so a kept
 	// park label (a person's or a lifecycle bot's `needs-human`) re-parks the
 	// issue at the same stage (hivecommons/hive#12715).
-	stayingStage := unparkStageThatStays(displayRepo, number, labels, removed, stageLabels, acknowledge, c.issueAuthorTrusted(issue))
+	stayingStage := unparkStageThatStays(displayRepo, number, labels, slices.Concat(removed, supersededNames), stageLabels, acknowledge, c.issueAuthorTrusted(issue))
 	if acknowledge && !labelPresent(labels, HumanAckLabel) {
 		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{HumanAckLabel}); err != nil {
 			return false, fmt.Errorf("adding %s to %s/%s#%d: %w", HumanAckLabel, owner, repo, number, err)
@@ -1320,7 +1354,10 @@ func (c *Client) unparkLabelDrivenCommand(ctx context.Context, displayRepo, owne
 	removed = append(removed, gone...)
 	decision := unparkCommandDecisionTextFor(command, menu)
 	reply := renderUnparkLabelDrivenAcceptedReply(actor, decision, removed, kept, stayingStage, lingering, acknowledge)
-	if note := c.unparkIssueFilterNote(labels, removed); note != "" {
+	if len(supersededNotes) > 0 {
+		reply += fmt.Sprintf("\n\nAlso removed %s, superseded by the acceptance label as this repository's configuration allows.", strings.Join(supersededNotes, ", "))
+	}
+	if note := c.unparkIssueFilterNote(labels, slices.Concat(removed, supersededNames)); note != "" {
 		reply += "\n\n" + note
 	}
 	if command.treatedAsDecision {

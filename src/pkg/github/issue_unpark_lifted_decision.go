@@ -25,10 +25,13 @@ import (
 // tryNotParkedIssueCommand answers the commands an issue that is not parked
 // still takes: `/hive hold` first, wherever the hive advertises it as the
 // owner's override (hivecommons/hive#27697), `/hive wait-for-run` on a
-// self-closing workflow issue (hivecommons/hive#22381), then, off
-// label-driven repos, `/hive decision` where the hive lifted the park and
-// left its notice. Any other command there is left alone, as before.
-func (c *Client) tryNotParkedIssueCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, labelDriven bool, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
+// self-closing workflow issue (hivecommons/hive#22381), then `/hive decision`
+// where the hive lifted the park and left its notice. A label-driven repo
+// gets no notice; with label approval (labelApproval) the hive's own release
+// comment stands in for it, since that comment invites `/hive decision
+// <option>` (hivecommons/hive#29654). Without label approval the hive writes
+// nothing there. Any other command is left alone, as before.
+func (c *Client) tryNotParkedIssueCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, labelDriven, labelApproval bool, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
 	if acted, err := c.tryHoldCommand(ctx, displayRepo, owner, repo, issue, cutoff, result); acted || err != nil {
 		return acted, err
 	}
@@ -38,14 +41,15 @@ func (c *Client) tryNotParkedIssueCommand(ctx context.Context, displayRepo, owne
 	if acted, err := c.tryRFCApproval(ctx, displayRepo, owner, repo, issue, cutoff, result, audit); acted || err != nil {
 		return acted, err
 	}
-	if labelDriven {
+	if labelDriven && !labelApproval {
 		return false, nil
 	}
-	return c.tryLiftedParkDecision(ctx, displayRepo, owner, repo, issue, cutoff, result, audit)
+	return c.tryLiftedParkDecision(ctx, displayRepo, owner, repo, issue, cutoff, labelApproval, result, audit)
 }
 
 // tryLiftedParkDecision answers `/hive decision` on an issue that is not
-// parked but carries the hive's unpark notice. The decision takes the parked
+// parked but carries the hive's unpark notice, or on a repo with label
+// approval the hive's release comment. The decision takes the parked
 // path's dispatch (answerDecisionVerb); only plain direction differs, since
 // there is no park label to clear (recordLiftedParkDecision). Any other
 // command there is left alone, as before.
@@ -54,8 +58,8 @@ func (c *Client) tryNotParkedIssueCommand(ctx context.Context, displayRepo, owne
 // There is deliberately no claim check: the notice invited the decision
 // whoever holds the issue, silence on a claimed issue is the same bug, and
 // the answer moves neither the stage nor the claim.
-func (c *Client) tryLiftedParkDecision(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
-	candidate, command, err := c.liftedParkDecisionCandidate(ctx, owner, repo, issue, cutoff)
+func (c *Client) tryLiftedParkDecision(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, cutoff time.Time, labelApproval bool, result *IssueUnparkSweepResult, audit func(IssueUnparkEvent)) (bool, error) {
+	candidate, command, err := c.liftedParkDecisionCandidate(ctx, owner, repo, issue, cutoff, labelApproval)
 	if err != nil || candidate == nil {
 		return false, err
 	}
@@ -73,11 +77,13 @@ func (c *Client) tryLiftedParkDecision(ctx context.Context, displayRepo, owner, 
 }
 
 // liftedParkDecisionCandidate returns the newest eligible command on an issue
-// that carries the hive's unpark notice. It reads comments only for an issue
+// that carries the hive's unpark notice, or with labelApproval its release
+// comment; labelApproval also admits the triage role, as on a parked issue
+// there. It reads comments only for an issue
 // with comments updated inside the command window, and checks the
 // commenter's permission only when an unanswered `/hive decision` is among
 // them.
-func (c *Client) liftedParkDecisionCandidate(ctx context.Context, owner, repo string, issue *gh.Issue, cutoff time.Time) (*gh.IssueComment, unparkCommand, error) {
+func (c *Client) liftedParkDecisionCandidate(ctx context.Context, owner, repo string, issue *gh.Issue, cutoff time.Time, labelApproval bool) (*gh.IssueComment, unparkCommand, error) {
 	if issue.GetComments() <= 0 {
 		return nil, unparkCommand{}, nil
 	}
@@ -85,7 +91,7 @@ func (c *Client) liftedParkDecisionCandidate(ctx context.Context, owner, repo st
 		return nil, unparkCommand{}, nil
 	}
 	comments, err := c.unparkComments(ctx, owner, repo, issue, time.Time{})
-	if err != nil || !c.carriesUnparkNotice(comments) {
+	if err != nil || !(c.carriesUnparkNotice(comments) || (labelApproval && c.carriesReleaseComment(comments))) {
 		return nil, unparkCommand{}, err
 	}
 	answered := c.answeredUnparkCommentIDs(comments)
@@ -93,7 +99,7 @@ func (c *Client) liftedParkDecisionCandidate(ctx context.Context, owner, repo st
 	if !hasPendingUnparkCommand(comments, answered, cutoff, isDecision) {
 		return nil, unparkCommand{}, nil
 	}
-	return c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, false, nil, false)
+	return c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, labelApproval, nil, false)
 }
 
 // recordLiftedParkDecision records direction on an issue that is no longer
@@ -134,6 +140,19 @@ func (c *Client) recordLiftedParkDecision(ctx context.Context, displayRepo, owne
 func (c *Client) carriesUnparkNotice(comments []*gh.IssueComment) bool {
 	for _, cm := range comments {
 		if cm != nil && c.isHiveAccount(cm.GetUser()) && strings.Contains(cm.GetBody(), unparkNoticeMarker) {
+			return true
+		}
+	}
+	return false
+}
+
+// carriesReleaseComment reports whether the hive posted a comment that
+// released the issue on a label-driven repo: the reply to an acceptance label,
+// or the accepted reply to an earlier command.
+func (c *Client) carriesReleaseComment(comments []*gh.IssueComment) bool {
+	for _, cm := range comments {
+		if cm != nil && c.isHiveAccount(cm.GetUser()) &&
+			(strings.Contains(cm.GetBody(), labelApprovalMarkerPrefix) || strings.Contains(cm.GetBody(), unparkAcceptedMarker)) {
 			return true
 		}
 	}

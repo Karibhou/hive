@@ -500,6 +500,22 @@ func (f labelApprovalFinding) removableParkLabels() []string {
 	return out
 }
 
+// parkLabelsSupersededByAcceptance lists the lifecycle-bot park labels a
+// trusted acceptance on the issue lifts (hivecommons/hive#13605). A
+// `/hive decision` answered in place of the acceptance
+// (hivecommons/hive#29654) lifts them too, or they would stay for good: the
+// decision's `approved-direction` marks the acceptance as acted on. None are
+// listed while a person's park label withholds the acceptance.
+func (c *Client) parkLabelsSupersededByAcceptance(ctx context.Context, owner, repo string, issue *gh.Issue, policy LabelApprovalPolicy) ([]labelAttribution, error) {
+	f, err := c.evaluateLabelApprovalFrom(ctx, owner, repo, issue, policy, func() ([]issueLabelEvent, error) {
+		return c.unparkLabelEvents(ctx, owner, repo, issue)
+	})
+	if err != nil || !f.Accepted || f.Blocked() {
+		return nil, err
+	}
+	return f.SupersededParkLabels, nil
+}
+
 // renderLabelApprovalReply is the comment posted when an acceptance acts on a
 // parked issue (R7). No line starts with a bot command (R18): the labels are
 // quoted inline.
