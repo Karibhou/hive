@@ -118,6 +118,12 @@ function openTab(kept, token) {
     ...Object.fromEntries(['navigator', 'location', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'fetch', 'scrollTo'].map(k => [k, window[k]])),
   });
   bundle.runInContext(ctx, { timeout: 20000 });
+  // In a browser the global fetch IS window.fetch, which core.js has just
+  // replaced with the wrapper that attaches the dashboard token. The copy the
+  // context was seeded with above still points at the raw one, so a bare
+  // fetch(...) in the page (js/sse-token-stream.js) would send no
+  // Authorization header; re-point it the way the browser has it.
+  vm.runInContext('this.fetch = window.fetch', ctx);
   // The page's own timers and streams are left out: each test starts what it
   // needs, so nothing else moves the board.
   timers.clear();
