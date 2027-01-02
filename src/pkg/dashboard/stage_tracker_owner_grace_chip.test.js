@@ -112,3 +112,15 @@ test('the Simple view\u2019s lit chevron draws the chip beside the stage word an
   // The chevron's own hover carries the sentence too, not only the chip's.
   assert.match(html, /title="[^"]*Owner&#39;s first pick[^"]*"/);
 });
+
+test('on a lit chevron the chip takes the chevron\u2019s own text colour: words, clock and border', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'static-src', 'css', 'tracker.css'), 'utf8').replace(/\/\*[^]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]*\.ham-owner-grace[^{}]*)\{([^{}]*)\}/g)].map(m => [m[1].trim(), m[2].trim()]);
+  const lit = rules.find(([selector]) => selector === '.ham-seg.active .ham-owner-grace');
+  assert.ok(lit, 'a rule for the chip on the lit chevron');
+  assert.match(lit[1], /(^|;)\s*color:\s*inherit\s*;/);
+  assert.match(lit[1], /border-color:\s*currentColor\s*;/);
+  // Nothing dims the chip, and its clock glyph sets no colour of its own.
+  for (const [selector, body] of rules) assert.doesNotMatch(body, /opacity|filter/, selector);
+  for (const [selector, body] of rules.filter(([sel]) => /\.ham-ico/.test(sel))) assert.doesNotMatch(body, /color|stroke|fill/, selector);
+});

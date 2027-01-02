@@ -494,6 +494,11 @@
        workers are offered it. */
     .ham-owner-grace { display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--sp-2); font-size: var(--fs-xs); line-height: 1.4; padding: 0 var(--sp-2); border-radius: var(--r-pill); border: var(--line-width) solid color-mix(in srgb, var(--status-info) 45%, transparent); color: var(--status-info); white-space: nowrap; }
     .ham-owner-grace .ham-ico { width: 10px; height: 10px; }
+    /* On a lit chevron the fill is a colour of its own (green, amber, yellow,
+       blue, the neutral settled one), and info blue vanishes on it: text,
+       clock glyph (stroke: currentColor) and border take the chevron's own
+       text colour, whatever the state, theme or skin sets. */
+    .ham-seg.active .ham-owner-grace { color: inherit; border-color: currentColor; }
     /* Why a fully reviewed PR is not in the merge queue, and what clears it. */
     .ham-badge-merge-blocker { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
     .ham-badge-supersedes:hover { color: var(--text-muted); }

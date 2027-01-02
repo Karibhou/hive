@@ -1,0 +1,1 @@
+- The countdown pill on the Activity Monitor's lit chevron is readable again ([#29639](https://github.com/hivecommons/hive/issues/29639)). Its text, clock and border were always the theme's info blue, which nearly vanished on a green or amber chevron; they now use the same colour as the chevron's own text, in every theme, skin and chevron state.
