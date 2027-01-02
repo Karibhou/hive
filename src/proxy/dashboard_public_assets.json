@@ -1,5 +1,14 @@
 [
   "/tokens.css",
   "/components.css",
-  "/manifest.webmanifest"
+  "/manifest.webmanifest",
+  "/apple-touch-icon.png",
+  "/flow-panel.js",
+  "/flow-panel.css",
+  "/work-flow.js",
+  "/work-flow.css",
+  "/flow-charts.js",
+  "/hive-news.css",
+  "/meetings.css",
+  "/ios-widget/hive-widget.js"
 ]

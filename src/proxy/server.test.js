@@ -17,6 +17,27 @@ const GO_PUBLIC_ASSET_PATHS = JSON.parse(readFileSync(path.join(__dirname, 'dash
 const GO_PUBLIC_ASSET_BODIES = Object.fromEntries(
   GO_PUBLIC_ASSET_PATHS.map((assetPath) => [assetPath, `/* proxied ${assetPath} */\n`]),
 );
+// The list covers scripts and icons, not just stylesheets, so the mock Go
+// backend and the assertions below must answer each entry with the content
+// type the real Go API would send (hivecommons/hive#29627).
+const ASSET_CONTENT_TYPES = {
+  css: 'text/css; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  png: 'image/png',
+  webmanifest: 'application/manifest+json',
+};
+function assetContentType(assetPath) {
+  const ext = assetPath.split('.').pop();
+  return ASSET_CONTENT_TYPES[ext] || 'application/octet-stream; charset=utf-8';
+}
+// Page subresources the Go API serves from handlers rather than the embedded
+// static FS; the gateway forwards each on a dedicated route beside the JSON
+// list (see server.js), so they need their own mock answers and assertions.
+const HANDLER_SERVED_PAGE_ASSETS = {
+  '/branding/custom.css': 'body{--brand-accent:#123456}\n',
+  '/ask-panel.js': 'window.HiveAsk={mount:function(){return null;}};\n',
+  '/ask-panel.css': '.ask-panel{display:none}\n',
+};
 const THEME_CSS_BODY = 'body{--theme-accent:#f0b429}\n';
 const CONTRIBUTOR_HTML = `<!doctype html><html><head>
   <title>Contribute</title>
@@ -89,8 +110,13 @@ function setupMockGoBackend() {
       return;
     }
     if (Object.prototype.hasOwnProperty.call(GO_PUBLIC_ASSET_BODIES, u.pathname)) {
-      res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+      res.writeHead(200, { 'Content-Type': assetContentType(u.pathname) });
       res.end(GO_PUBLIC_ASSET_BODIES[u.pathname]);
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(HANDLER_SERVED_PAGE_ASSETS, u.pathname)) {
+      res.writeHead(200, { 'Content-Type': assetContentType(u.pathname) });
+      res.end(HANDLER_SERVED_PAGE_ASSETS[u.pathname]);
       return;
     }
     if (u.pathname === '/contribute' || u.pathname === '/contribute/operations') {
@@ -221,10 +247,22 @@ async function testDashboardAssetsProxyToGo() {
   for (const assetPath of GO_PUBLIC_ASSET_PATHS) {
     const resp = await fetch(`http://localhost:${PROXY_PORT}${assetPath}`);
     assert.equal(resp.status, 200, `${assetPath} status`);
-    assert.match(resp.headers.get('content-type') || '', /^text\/css\b/, `${assetPath} content type`);
+    const wantType = assetContentType(assetPath).split(';')[0];
+    assert.equal((resp.headers.get('content-type') || '').split(';')[0], wantType, `${assetPath} content type`);
     assert.equal(await resp.text(), GO_PUBLIC_ASSET_BODIES[assetPath], `${assetPath} body`);
   }
-  console.log(`  ✓ ${GO_PUBLIC_ASSET_PATHS.length} public dashboard asset(s) proxy to Go with text/css`);
+  console.log(`  ✓ ${GO_PUBLIC_ASSET_PATHS.length} public dashboard asset(s) proxy to Go with the right content type`);
+}
+
+async function testHandlerServedPageAssetsProxyToGo() {
+  for (const [assetPath, body] of Object.entries(HANDLER_SERVED_PAGE_ASSETS)) {
+    const resp = await fetch(`http://localhost:${PROXY_PORT}${assetPath}`);
+    assert.equal(resp.status, 200, `${assetPath} status`);
+    const wantType = assetContentType(assetPath).split(';')[0];
+    assert.equal((resp.headers.get('content-type') || '').split(';')[0], wantType, `${assetPath} content type`);
+    assert.equal(await resp.text(), body, `${assetPath} body`);
+  }
+  console.log(`  ✓ handler-served page asset(s) (branding, ask panel) proxy to Go with the right content type`);
 }
 
 async function testThemeCSSStillProxiesThroughAPI() {
@@ -1145,6 +1183,7 @@ try {
   await testHTTPHealth();
   await testHTTPContributeStatus();
   await testDashboardAssetsProxyToGo();
+  await testHandlerServedPageAssetsProxyToGo();
   await testThemeCSSStillProxiesThroughAPI();
   await testServedHTMLStylesheetsResolve();
   await testContributorOperationsThemeContract();

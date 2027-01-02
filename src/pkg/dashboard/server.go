@@ -3483,6 +3483,24 @@ func (s *Server) isPublicPath(path string) bool {
 		// uses dashboard auth, so its same-origin stylesheet must be public too.
 		// The unlinked /design-system.html preview remains auth-gated.
 		return true
+	case isEmbeddedStaticAssetPath(path):
+		// Every other stylesheet, script and icon embedded under static/
+		// (flow-panel.js, work-flow.css, hive-news.css, the apple-touch-icon,
+		// the iOS widget script, …), classified by
+		// isEmbeddedStaticAssetPath: presentation only, like /tokens.css and
+		// /components.css above. A <script>/<link> tag cannot present the
+		// dashboard token a self-hosted browser keeps in localStorage, so
+		// behind the gate the fetch is answered by the sign-in page and the
+		// panel never loads — and through the Node gateway it 404s before
+		// even reaching the Go API (#29627). /index.html and the unlinked
+		// /design-system.html preview stay private (staticPrivatePaths).
+		return true
+	case path == "/ask-panel.js" || path == "/ask-panel.css":
+		// Shared Ask AI panel component (#19184), requested by the page only
+		// while /api/config says Ask is on. Public like the other
+		// subresources, and safe: handleAskPanelAsset still 404s both paths
+		// unless Ask is on and fully configured, so the gate hid nothing.
+		return true
 	case path == "/contribute" || strings.HasPrefix(path, "/contribute/"):
 		return true
 	case path == "/api/contribute" || strings.HasPrefix(path, "/api/contribute/"):

@@ -1,0 +1,7 @@
+root-files +1
+static_public_assets.go holds isEmbeddedStaticAssetPath and the
+private-on-purpose set for embedded dashboard static files
+(hivecommons/hive#29627): server.go sits at its
+.go-file-size-ratchet.txt baseline, and the helper is path classification
+for the static FS isPublicPath already serves, not a new dashboard feature
+that belongs in a subpackage.

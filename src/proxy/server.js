@@ -1419,6 +1419,17 @@ for (const assetPath of GO_PUBLIC_ASSET_PATHS) {
 // asset-like fallback answered it with a plain 404 and the browser refused
 // the text/plain body as CSS on every load.
 app.get('/branding/custom.css', publicAssetProxy);
+// The Ask AI panel component (#19184) is the second handler-served exception:
+// the Go API serves it from package data, not the embedded static FS, so like
+// the branding sheet it cannot live in dashboard_public_assets.json (that
+// list is pinned to embedded files). The dashboard page injects
+// <script>/<link> tags for it once /api/config says Ask is on, and a tag
+// cannot present the dashboard token a self-hosted browser keeps in
+// localStorage, so it must reach the Go API unauthenticated or the panel
+// never loads. The Go handler still 404s both paths unless Ask is on and
+// fully configured, so nothing the auth gate hid becomes fetchable.
+app.get('/ask-panel.js', publicAssetProxy);
+app.get('/ask-panel.css', publicAssetProxy);
 
 app.use(express.static(STATIC_DIR, { index: false }));
 
