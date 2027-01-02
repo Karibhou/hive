@@ -513,13 +513,12 @@ type blockedIssueTarget struct {
 // hive's own project gets soak evidence instead (runRecheckSoak) and keeps
 // `blocked`, other ops-tracking rows are left alone. A row whose marker names
 // an issue (issue=) is settled by the same reader (settleNamedBlockers). A
-// marker-less block is
-// lifted only once the GitHub "blocked by" links it waited on have closed
-// (liftBlockedNativeClosed); otherwise it names nothing the hive can check,
-// blocks nothing (blockedNow offers the issue), and the sweep neither lifts
-// it nor asks about it (hivecommons/hive#29179); it only loses `help
-// wanted`. Lookup failures are
-// counted and skipped. Each pass also keeps `hive/waiting-on-pr` on the
+// marker-less block is lifted only once the GitHub "blocked by" links it
+// waited on have closed (liftBlockedNativeClosed); otherwise it names
+// nothing the hive can check, blocks nothing (blockedNow offers the issue),
+// and the sweep neither lifts it nor asks about it
+// (hivecommons/hive#29179); it only loses `help wanted`. Lookup failures
+// are counted and skipped. Each pass also keeps `hive/waiting-on-pr` on the
 // blocked issues that wait on one open PR alone, and off the rest
 // (syncWaitingOnPRLabels, hivecommons/hive#23076).
 func ReconcileBlockedIssues(ctx context.Context, client *Client, result *ActionableResult, logger *slog.Logger) BlockedIssueResult {
