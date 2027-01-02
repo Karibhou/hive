@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.555.1)
+
+### Changed
+
+- A `blocked` label that names nothing the hive can check is no longer repaired: the blocked sweep stops lifting such a label from review-backlog items and stops turning a relay's marker-less block into a `needs-human` ask, because the live blocked read already offers the issue as work. The in-memory record of a blocker the write-back gate refused to write is gone with it, so such a blocker is now recorded nowhere: the issue reads as unblocked until a later worker hits and re-reports the same blocker. A marker-less block whose GitHub "blocked by" links have all closed is still lifted with a note ([#29179](https://github.com/hivecommons/hive/issues/29179)).
+
 ## 2027-01-02 (v6.555.0)
 
 ### Added
