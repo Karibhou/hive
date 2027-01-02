@@ -1,0 +1,1 @@
+- The `v2 Tests` hub shards no longer fail at random with a data race on the webhook relay guard: tests now swap the guard atomically, so a relay still dialing when its test ends cannot turn an unrelated pull request red. The hub still refuses the same private addresses ([#29683](https://github.com/hivecommons/hive/issues/29683)).

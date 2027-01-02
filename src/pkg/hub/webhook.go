@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/github/replaycache"
@@ -181,9 +182,20 @@ const spokeWebhookPath = spokeWebhookRelayPath
 // private/internal address. DashboardURL is self-reported by the spoke over
 // the heartbeat, so without this any enrolled spoke could point the hub at a
 // cluster-internal service or the cloud metadata endpoint and have the hub
-// POST to it on every delivery for that spoke's repos. Same guard and same
-// test seam as the hive config proxy (hiveConfigSSRFGuard).
-var spokeWebhookRelayGuard = isPrivateURL
+// POST to it on every delivery for that spoke's repos. Same guard as the hive
+// config proxy (hiveConfigSSRFGuard).
+func spokeWebhookRelayGuard(ctx context.Context, rawURL string) bool {
+	if guard := testSpokeWebhookRelayGuard.Load(); guard != nil {
+		return (*guard)(ctx, rawURL)
+	}
+	return isPrivateURL(ctx, rawURL)
+}
+
+// testSpokeWebhookRelayGuard, when set, replaces isPrivateURL in
+// spokeWebhookRelayGuard. Only tests set it. It is atomic because a relay is
+// fire-and-forget: its dial goroutine can still be reading the guard when the
+// test that started it ends and restores the original (#29683).
+var testSpokeWebhookRelayGuard atomic.Pointer[func(ctx context.Context, rawURL string) bool]
 
 // spokeWebhookRelayClient never follows redirects: a public DashboardURL that
 // answers 30x to an internal host would otherwise re-open the SSRF the guard
@@ -195,9 +207,7 @@ var spokeWebhookRelayGuard = isPrivateURL
 // instead of reached (#18992).
 var spokeWebhookRelayClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	Transport: pinnedFetchTransport(func(ctx context.Context, rawURL string) bool {
-		return spokeWebhookRelayGuard(ctx, rawURL)
-	}),
+	Transport:     pinnedFetchTransport(spokeWebhookRelayGuard),
 }
 
 // relayWebhookToSpoke forwards a verified PR-shaped delivery, byte for byte

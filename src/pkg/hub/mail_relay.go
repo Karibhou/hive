@@ -102,9 +102,7 @@ var mailDeliveryIDRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var mailRelayClient = &http.Client{
 	Timeout:       mailRelayTimeout,
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	Transport: pinnedFetchTransport(func(ctx context.Context, rawURL string) bool {
-		return spokeWebhookRelayGuard(ctx, rawURL)
-	}),
+	Transport:     pinnedFetchTransport(spokeWebhookRelayGuard),
 }
 
 func (s *HubServer) registerMailRoutes() {

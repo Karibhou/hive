@@ -14,9 +14,39 @@ import (
 // duration of a test so an httptest spoke on 127.0.0.1 can receive the relay.
 func allowLoopbackRelay(t *testing.T) {
 	t.Helper()
-	orig := spokeWebhookRelayGuard
-	spokeWebhookRelayGuard = func(context.Context, string) bool { return false }
-	t.Cleanup(func() { spokeWebhookRelayGuard = orig })
+	swapSpokeWebhookRelayGuard(t, func(context.Context, string) bool { return false })
+}
+
+// swapSpokeWebhookRelayGuard replaces the relay guard for the duration of a
+// test. The swap and its restore are atomic, so a relay goroutine that
+// outlives the test may still read the guard safely.
+func swapSpokeWebhookRelayGuard(t *testing.T, guard func(context.Context, string) bool) {
+	t.Helper()
+	prev := testSpokeWebhookRelayGuard.Swap(&guard)
+	t.Cleanup(func() { testSpokeWebhookRelayGuard.Store(prev) })
+}
+
+// TestSpokeWebhookRelayGuardSwapIsSynchronized reproduces #29683: a goroutine
+// outside the test's control reads the guard while allowLoopbackRelay swaps
+// and restores it. Nothing orders the read against those writes, so under
+// -race an unsynchronized seam is reported whichever side runs first.
+func TestSpokeWebhookRelayGuardSwapIsSynchronized(t *testing.T) {
+	const loopback = "http://127.0.0.1:8080"
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		spokeWebhookRelayGuard(context.Background(), loopback)
+	}()
+	t.Run("swap", func(t *testing.T) {
+		allowLoopbackRelay(t)
+		if spokeWebhookRelayGuard(context.Background(), loopback) {
+			t.Error("allowLoopbackRelay left the guard refusing loopback")
+		}
+	})
+	<-done
+	if !spokeWebhookRelayGuard(context.Background(), loopback) {
+		t.Error("the production guard was not restored: loopback is allowed after the test that swapped it")
+	}
 }
 
 type relayedWebhook struct {
@@ -93,8 +123,8 @@ func TestRelayWebhookToSpokeIgnoresUnmanagedRepos(t *testing.T) {
 // The relay evaluates the guard on its own goroutine, so this test wraps the
 // production guard (still isPrivateURL underneath) to observe each verdict and
 // waits for every relay to finish evaluating before returning. Without that
-// wait the goroutines outlived the test and raced the next test's
-// allowLoopbackRelay swap of spokeWebhookRelayGuard under -race.
+// wait a relay could evaluate the guard only after this test restored it, and
+// its verdict would go unchecked.
 func TestRelayWebhookToSpokeRefusesPrivateDashboardURL(t *testing.T) {
 	hit := make(chan struct{}, 1)
 	spoke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -105,13 +135,11 @@ func TestRelayWebhookToSpokeRefusesPrivateDashboardURL(t *testing.T) {
 
 	targets := []string{spoke.URL, "http://169.254.169.254", "http://10.0.0.5:8080", "http://localhost:8080"}
 	verdicts := make(chan bool, len(targets))
-	orig := spokeWebhookRelayGuard
-	spokeWebhookRelayGuard = func(ctx context.Context, u string) bool {
-		refused := orig(ctx, u)
+	swapSpokeWebhookRelayGuard(t, func(ctx context.Context, u string) bool {
+		refused := isPrivateURL(ctx, u)
 		verdicts <- refused
 		return refused
-	}
-	t.Cleanup(func() { spokeWebhookRelayGuard = orig })
+	})
 
 	s := newWebhookHub()
 	s.registry.Hives = []RegistryEntry{{ID: "h1", Org: "acme", Repos: []string{"widgets"}, DashboardURL: spoke.URL}}

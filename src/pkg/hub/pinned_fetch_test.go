@@ -102,7 +102,7 @@ func TestSpokeWebhookRelayClientPinsResolvedAddress(t *testing.T) {
 	}
 }
 
-// The relay tests swap spokeWebhookRelayGuard to reach an httptest spoke; the
+// The relay tests swap testSpokeWebhookRelayGuard to reach an httptest spoke; the
 // pinned transport must honour that seam rather than capture the original.
 func TestSpokeWebhookRelayClientHonoursGuardSeam(t *testing.T) {
 	var reached atomic.Bool
