@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.555.2)
+
+### Changed
+
+- The Throughput section no longer shows a "Buzzsaw is not configured" card on hives that never set `HIVE_BUZZSAW_URL` ([#29630](https://github.com/hivecommons/hive/issues/29630)). Buzzsaw is optional and off by default, so a default hive now shows no Buzzsaw card at all — and no gap where it was — while a `HIVE_BUZZSAW_URL` that is set but invalid still shows the card with what to fix.
+
+### Security
+
+- The AI-credit repair note and the Forager install command no longer pipe a script from a moving branch ref into a shell: each fetches the script at a pinned commit, checks a sha256 held in the repository, then runs it, and an offline Go sweep now fails if a string constant reintroduces the shape. Refs #29616.
+
 ## 2027-01-02 (v6.555.1)
 
 ### Changed
