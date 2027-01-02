@@ -529,7 +529,7 @@ func TestEvidenceCardExplainers(t *testing.T) {
 		"'accuracy-by-model': (dto) => {",
 		"'shadow-gates': (dto) => {",
 		"'boundary-enforcement': (dto) => {",
-		`<button type="button" class="ev-info" data-action="toggleEvidenceExplainer" data-arg0="${key}" data-stop="1" data-prevent="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="${id}" aria-label="Explain ${escapeHtml(title)}">ⓘ</button>`,
+		`<button type="button" class="ev-info" data-action="toggleEvidenceExplainer" data-arg0="${key}" data-stop="1" data-prevent="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="${id}" aria-label="Explain ${escapeHtml(title)}">i</button>`,
 		`class="ev-explainer" role="region"`,
 		"section('What is measured', x.measured)",
 		"section('Why it matters', x.matters)",

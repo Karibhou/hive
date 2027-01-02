@@ -796,7 +796,7 @@
         ? ` The badge currently reports "${info.status}": no fresh coverage measurement is available, so no percentage is shown.`
         : ' Coverage at or above goal is an ACMM Level 3→4 readiness signal.';
       const tip = `${source}${repo}.${degraded}`;
-      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="overview-coverage-tip" aria-label="Test coverage details">ⓘ<span id="overview-coverage-tip" class="config-tooltip" role="tooltip">${esc(tip)}</span></span>`;
+      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="overview-coverage-tip" aria-label="Test coverage details">i<span id="overview-coverage-tip" class="config-tooltip" role="tooltip">${esc(tip)}</span></span>`;
     }
 
     function overviewCoverageBar(info) {
@@ -1592,7 +1592,7 @@
 
     function overviewPartitionInfo(term, context) {
       if (!term || (!term.rule && !(term.breakdown || []).length)) return '';
-      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="${esc(context)}-tip" aria-label="${esc((term.label || term.key) + ' details')}">ⓘ${overviewPartitionTooltip(term, context)}</span>`;
+      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="${esc(context)}-tip" aria-label="${esc((term.label || term.key) + ' details')}">i${overviewPartitionTooltip(term, context)}</span>`;
     }
 
     function overviewActionableTermHTML(term, context) {
@@ -1851,7 +1851,7 @@
       return `${i} ${i === 1 ? 'issue' : 'issues'}, ${p} ${p === 1 ? 'PR' : 'PRs'}`;
     }
 
-    // A tile's ⓘ: its bands with counts. Zero bands are left out except the
+    // A tile's info badge: its bands with counts. Zero bands are left out except the
     // keep bands (Queued for agents, No rule matched). A band on both donuts is one
     // row, "Human placed on hold (2 issues, 2 PRs)" (a kept band at zero is
     // just its name). Outside adds the
@@ -1894,7 +1894,7 @@
     }
 
     // Card mode for the tiles renderOverviewKPIs built: the term tiles take
-    // the card's sparkline fields, plain-words tips and an ⓘ each; the two
+    // the card's sparkline fields, plain-words tips and an info badge each; the two
     // total tiles take the card's partition sublines.
     function overviewCardApplyTiles(cards, kpi, issueEq, prEq) {
       const byKey = new Map(kpi.tiles.map(tile => [tile.key, tile]));

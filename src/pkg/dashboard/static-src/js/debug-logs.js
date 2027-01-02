@@ -125,7 +125,7 @@
         };
       }).filter(Boolean);
     }
-    // Row-label help for the GitHub API budget panel. Same ⓘ + portal tooltip
+    // Row-label help for the GitHub API budget panel. Same info badge + portal tooltip
     // the Overview and PRT metric labels use; copy mirrors pkg/github/etagcache.go
     // and pkg/github/apibudget.go.
     const GH_API_BUDGET_HELP = {
@@ -266,7 +266,7 @@
     }
     function ghApiBudgetHelpMark(key, label) {
       const id = 'gh-api-budget-' + key + '-tip';
-      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="${id}" aria-label="${esc(label)} details">ⓘ<span id="${id}" class="config-tooltip" role="tooltip">${esc(GH_API_BUDGET_HELP[key] || '')}</span></span>`;
+      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="${id}" aria-label="${esc(label)} details">i<span id="${id}" class="config-tooltip" role="tooltip">${esc(GH_API_BUDGET_HELP[key] || '')}</span></span>`;
     }
     function renderGitHubAPIBudgetPanel(ghRate) {
 

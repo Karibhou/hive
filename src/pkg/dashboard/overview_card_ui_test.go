@@ -284,8 +284,8 @@ assert.equal(subs[0], '3 needs a person · 2 waiting · 1 hive has it · 2 outsi
 assert.equal(subs[1], '1 needs a person · 1 waiting · 2 blocked · 1 hive has it · 2 outside');
 assert.equal(subs[2], '2 = 1 issues + 1 PRs');
 assert.equal(subs[3], '4 = 3 issues + 1 PRs');
-// an ⓘ on all six term tiles
-for (const key of ['your-turn', 'waiting-elsewhere', 'held', 'blocked', 'actionable-now', 'outside']) assert.ok(tip(out, key), key + ' has an ⓘ');
+// an info badge on all six term tiles
+for (const key of ['your-turn', 'waiting-elsewhere', 'held', 'blocked', 'actionable-now', 'outside']) assert.ok(tip(out, key), key + ' has an info badge');
 assert.match(tip(out, 'waiting-elsewhere'), /overview-partition-title">Waiting on someone else · 3</);
 assert.match(tip(out, 'waiting-elsewhere'), /overview-partition-summary">Someone other than you has the next move\. Nothing to do until they act\.</);
 assert.match(tip(out, 'waiting-elsewhere'), /title="Human placed on hold rule\."><span class="overview-partition-label"><span class="overview-chart-swatch overview-card-issue-human-hold"><\/span>Human placed on hold \(1 issue, 1 PR\)<\/span><span class="overview-partition-count">2</);

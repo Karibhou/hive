@@ -455,7 +455,7 @@
     };
 
     // Detail text that used to sit inline under a chart (denominators, policy,
-    // coverage caveats). Each panel renderer stashes it here and the ⓘ popover
+    // coverage caveats). Each panel renderer stashes it here and the info-badge popover
     // shows it as a "Details" section (#13204).
     const evDetails = {};
     // Letter grade (A+ … C-, or — for not enough data) computed by the server
@@ -479,7 +479,7 @@
         : g
         ? `<div class="ev-grade-rubric"><b>${g.enough_data ? `Grade ${escapeHtml(String(g.letter || '—'))}` : 'Not graded yet'}:</b> ${escapeHtml(String(g.reason || ''))}.${g.rubric ? ` Rubric: ${escapeHtml(String(g.rubric))}.` : ''}</div>`
         : evGradeLine(x.grade, x.reason);
-      const button = `<button type="button" class="ev-info" data-action="toggleEvidenceExplainer" data-arg0="${key}" data-stop="1" data-prevent="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="${id}" aria-label="Explain ${escapeHtml(title)}">ⓘ</button>`;
+      const button = `<button type="button" class="ev-info" data-action="toggleEvidenceExplainer" data-arg0="${key}" data-stop="1" data-prevent="1" aria-expanded="${open ? 'true' : 'false'}" aria-controls="${id}" aria-label="Explain ${escapeHtml(title)}">i</button>`;
       const body = `<div id="${id}" class="ev-explainer" role="region" aria-label="${escapeHtml(title)} explained"${open ? '' : ' hidden'}>${section('What is measured', x.measured)}${section('Why it matters', x.matters)}${section('How it is measured', x.how)}${section('What good looks like', x.good)}${section('What ours shows', x.ours)}${section('Details', evDetails[key])}${section('What this does not show', note)}${gradeHtml}</div>`;
       return { button, body };
     }
@@ -495,7 +495,7 @@
       if (open && details && !details.open) details.open = true;
     }
     window.toggleEvidenceExplainer = toggleEvidenceExplainer;
-    // Esc closes any open explainer and returns focus to its ⓘ button.
+    // Esc closes any open explainer and returns focus to its info button.
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || !evExplainOpen.size) return;
       const card = document.getElementById('evidence-card');
@@ -966,7 +966,7 @@
       }).join(' ');
       const cost = gate.median_green_to_merge_hours != null ? ` · gate latency median ${Math.round(Number(gate.median_green_to_merge_hours) * 10) / 10} h first green → merge (${Number(gate.green_to_merge_n) || 0})` : '';
       const suspected = Number(gate.suspected) || 0;
-      // The denominators and policy text live in the ⓘ popover; the card
+      // The denominators and policy text live in the info-badge popover; the card
       // keeps two short lines at the body size (#13204).
       evDetails['claim-vs-verdict'] = `Gate integrity: ${Number(gate.merged_n) || 0} merged: ${Number(gate.pending) || 0} with checks still running, ${suspected} suspected — a review-time snapshot was red on the merged head and GitHub has not confirmed yet, ${Number(gate.unknown) || 0} with no state on the merged head; all outside the rate · breach = a required check red on the merged head per GitHub, as the merge gate judges; ${Number(gate.non_required_red) || 0} green merged with a red non-required check, disclosed${cost}. Convergence: ${Number(conv.n) || 0} agent PRs: ${Number(conv.in_flight) || 0} in flight, ${Number(conv.unknown) || 0} unknown, outside the rates · ${Number(conv.from_github) || 0} read from GitHub, ${Number(conv.from_bundles) || 0} from bundles only · policy: ${policy}.`;
       const a = `<div class="ev-headline"><b>Gate integrity ${evPct(integrity)}</b> · ${withChecks - breaches} of ${withChecks} merged PRs green at merge · <b>${breaches} confirmed breach(es)</b>${breachList ? ` ${breachList}` : ''}</div>`;
@@ -1143,7 +1143,7 @@
 
     // Issue reopen rate (rolling 30 d by closure time): one row per repo ×
     // clarity-gate marker. Rendered through evPanel so it carries the same
-    // collapse toggle, ⓘ explainer, n= chip and grade pill as its siblings;
+    // collapse toggle, info-badge explainer, n= chip and grade pill as its siblings;
     // n = distinct issues closed (each issue lands in exactly one row).
     function evIssueReopenRatesHtml(dto) {
       const rows = Array.isArray(dto.issue_reopen_rates_30d) ? dto.issue_reopen_rates_30d : [];
@@ -1228,7 +1228,7 @@
     // hover for one line, click for "How to read the Evidence card".
     function evHeadHelpMark() {
       return settingHelpMark('review-evidence', 'how-to-read-the-evidence-card', 'Evidence',
-        'What the review evidence recorded for pull requests in this window: how they landed, how well reviewers judged them, and whether the gates held. Each panel’s ⓘ explains that panel.'
+        'What the review evidence recorded for pull requests in this window: how they landed, how well reviewers judged them, and whether the gates held. Each panel’s info button explains that panel.'
         + `<span class="section-help-tip-action">${DASHBOARD_HELP_CLICK_LINE}</span>`);
     }
     // The selection a response answers: window query plus repo filter.

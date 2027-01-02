@@ -312,7 +312,7 @@ archived campaign this one was restarted from (see
 [Editing an experiment](#editing-an-experiment)).
 `target` is `NousBaselineTarget` = 4 snapshots/hour × 24 h × 7 days = **672**
 and `targetExplainer` says so in words — *"≈ 7 days of observations
-(4/hour)"* — which the cards show next to an ⓘ. Campaigns are only enabled
+(4/hour)"* — which the cards show next to an info badge. Campaigns are only enabled
 when a snapshot directory is configured; without one the baseline stays
 global and no `campaign`/`campaigns` block is published.
 
@@ -422,7 +422,7 @@ cycles instead of waiting indefinitely — see
 in-process designer). `GET /api/nous/status` reports the
 **live** mode (an earlier bug kept echoing the boot-time `observe`).
 
-**Principles** (the *Principles* tile, ⓘ) are durable lessons the lab distils
+**Principles** (the *Principles* tile, info badge) are durable lessons the lab distils
 from judged experiments into `principles.json`. A new lab legitimately shows
 0; none are needed to start an experiment, and the count grows as experiments
 conclude.

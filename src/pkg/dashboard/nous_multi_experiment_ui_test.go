@@ -180,7 +180,7 @@ assert.match(c1, /class="campaign-pill nous-scope-pill" title="acme\/api">api</)
 assert.match(c1, /nous-scope-pill" title="Intervention kind">ci</);
 assert.match(c1, /nous-scope-pill">#ci</);
 assert.match(c1, /Baseline 96 \/ 672 \(≈ 7 days of observations \(4\/hour\)\)/);
-assert.match(c1, /ⓘ<span id="nous-baseline-tip-1" class="config-tooltip" role="tooltip">672 baseline snapshots ≈ 7 days of observations \(4\/hour\): one hive-state snapshot per governor evaluation cycle, 4 an hour × 24 hours × 7 days/);
+assert.match(c1, /aria-label="What the baseline target means">i<span id="nous-baseline-tip-1" class="config-tooltip" role="tooltip">672 baseline snapshots ≈ 7 days of observations \(4\/hour\): one hive-state snapshot per governor evaluation cycle, 4 an hour × 24 hours × 7 days/);
 assert.match(c1, /role="progressbar" aria-label="Baseline for experiment #1"[^>]*aria-valuenow="14"/);
 assert.match(c1, /<button type="button" class="hv-btn btn-icon btn-sm nous-exp-icon nous-exp-icon-edit" data-action="nousEditExperiment" data-arg0="1" aria-label="Edit experiment" title="Edit experiment"><span aria-hidden="true">✎<\/span><\/button>/);
 assert.match(c1, /class="hv-btn btn-icon btn-sm nous-exp-icon nous-exp-icon-pause" data-action="nousCampaignAction" data-arg0="1" data-arg1="pause" aria-label="Pause experiment" title="Pause experiment"><span aria-hidden="true">⏸<\/span>/);
@@ -230,9 +230,9 @@ assert.equal(nousExperimentProgressRows([]), '');
 assert.equal(nousExperimentProgressRows(null), '');
 assert.match(nousExperimentProgressRows([{ id: 'exp-1', title: 'shard tests', phase: 'experiment', progressPct: 40 }]), /nous-exp-row/);
 
-// Principles ⓘ explains what the tile counts and that 0 is fine.
+// Principles info badge explains what the tile counts and that 0 is fine.
 const pinfo = nousPrinciplesInfo();
-assert.match(pinfo, /aria-label="What principles are">ⓘ<span id="nous-principles-tip" class="config-tooltip" role="tooltip">Principles are durable lessons the lab distils from judged experiments \(principles\.json\)\. A new lab starts at 0 .* none are needed to start an experiment\.<\/span>/);
+assert.match(pinfo, /aria-label="What principles are">i<span id="nous-principles-tip" class="config-tooltip" role="tooltip">Principles are durable lessons the lab distils from judged experiments \(principles\.json\)\. A new lab starts at 0 .* none are needed to start an experiment\.<\/span>/);
 assert.match(nousPrinciplesInfo('server copy'), />server copy</);
 
 // Card #2: paused + hive-wide + complete, count capped at the target, Resume icon instead of Pause.

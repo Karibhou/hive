@@ -882,7 +882,7 @@ The following tiles expose issue/PR splits such as `13 = 5 issues + 8 PRs`, and
 the operator glyphs between cards make the full strip read like `41 TOTAL OPEN
 ISSUES + 17 TOTAL OPEN PRS = 13 ACTIONABLE NOW + 4 YOUR TURN + 6 WAITING ON
 SOMEONE ELSE + 13 HELD + 2 BLOCKED + 22 OUTSIDE`. The Your turn, Waiting on
-someone else and Outside terms carry a ⓘ breakdown in `/api/status` as
+someone else and Outside terms carry an info-badge breakdown in `/api/status` as
 `actionableNow.equation.terms[].breakdown[]`; `actionableNow.outside.breakdown[]`
 has each Outside row naming the count, rule, current setting, and how to change
 it for this hive. The Outside rows cover hard-suppress labels
@@ -930,7 +930,7 @@ Full SSE updates carry the same fields.
 
 ### Outside buckets
 
-The Overview and Governor `outside` ⓘ tooltip uses this server-side table. The
+The Overview and Governor `outside` info-badge tooltip uses this server-side table. The
 Settings → Labels panel repeats it as **Triage buckets: what counts as outside**
 and exposes the editable rows.
 

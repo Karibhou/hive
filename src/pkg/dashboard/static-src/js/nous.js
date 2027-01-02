@@ -213,7 +213,7 @@
     }
     function nousBaselineInfo(id, target, explainer) {
       const tipId = `nous-baseline-tip-${escapeHtml(String(id))}`;
-      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="${tipId}" aria-label="What the baseline target means">ⓘ<span id="${tipId}" class="config-tooltip" role="tooltip">${escapeHtml(nousBaselineTargetTip(target, explainer))}</span></span>`;
+      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="${tipId}" aria-label="What the baseline target means">i<span id="${tipId}" class="config-tooltip" role="tooltip">${escapeHtml(nousBaselineTargetTip(target, explainer))}</span></span>`;
     }
 
     function nousScopePills(scope) {
@@ -260,7 +260,7 @@
     const NOUS_PRINCIPLES_EXPLAINER = 'Principles are durable lessons the lab distils from judged experiments (principles.json). A new lab starts at 0 and the count grows as experiments conclude; none are needed to start an experiment.';
 
     function nousPrinciplesInfo(explainer) {
-      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="nous-principles-tip" aria-label="What principles are">ⓘ<span id="nous-principles-tip" class="config-tooltip" role="tooltip">${escapeHtml(explainer || NOUS_PRINCIPLES_EXPLAINER)}</span></span>`;
+      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="nous-principles-tip" aria-label="What principles are">i<span id="nous-principles-tip" class="config-tooltip" role="tooltip">${escapeHtml(explainer || NOUS_PRINCIPLES_EXPLAINER)}</span></span>`;
     }
 
     // nousAllowedRepos is the repo allow-list from the ⚙ dialog ("Repos

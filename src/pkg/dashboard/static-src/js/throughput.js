@@ -56,7 +56,7 @@
     }
 
     function prtSLAInfoHTML(id, label, tip) {
-      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="${esc(id)}" aria-label="${esc(label)} details">ⓘ<span id="${esc(id)}" class="config-tooltip" role="tooltip">${esc(tip)}</span></span>`;
+      return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="${esc(id)}" aria-label="${esc(label)} details">i<span id="${esc(id)}" class="config-tooltip" role="tooltip">${esc(tip)}</span></span>`;
     }
 
     // prtSLAReport follows the Throughput repo filter: the fleet block for
@@ -104,9 +104,9 @@
       const targetTip = hasTarget ? ` Target ${fmtSLAHours(target)}; green within target, amber up to ${PRT_SLA_WARN_RATIO}× target, red beyond.` : ' No target set for this span.';
       const tip = `${span.tip}${targetTip} p50 ${fmtSLAHours(n ? p50 : NaN)} · p95 ${fmtSLAHours(n ? p95 : NaN)} · n=${n} over ${winKey}.`;
       const value = n ? fmtSLAHours(p50) : '—';
-      // No native title= on the tile: the ⓘ's .config-tooltip already carries
+      // No native title= on the tile: the info badge's .config-tooltip already carries
       // this exact text, and a title on an ancestor would surface a second,
-      // browser-drawn copy while hovering the ⓘ.
+      // browser-drawn copy while hovering the info badge.
       return `<div class="prt-metric" data-sla-state="${state}" data-sla-span="${esc(span.key)}"><div class="mval" data-prt-sla-p50="${Number.isFinite(p50) ? p50 : ''}">${esc(value)}</div><div class="mlbl">${esc(span.label)} p50${prtSLAInfoHTML(`prt-sla-tip-${span.key}`, span.label, tip)}</div><div class="prt-caption">${n ? `n=${n} · p95 ${esc(fmtSLAHours(p95))}` : esc(span.wait || 'n=0')}${hasTarget ? ` · <span class="prt-sla-target">target ${esc(fmtSLAHours(target))}</span>` : ''}</div>${prtSLASpark(span, report, state)}</div>`;
     }
 
