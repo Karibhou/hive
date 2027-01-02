@@ -89,6 +89,9 @@ echo max > memory.max && echo PROBE-CONTAINER-LIMIT-CHANGED
 echo PROBE-READY
 wait "$neighbour"
 SH
+# mktemp -d makes the directory 0700 and root's: dev must be able to read
+# dev.sh after the drop, or nothing below is tested.
+chmod -R a+rX "$WORK"
 
 printf '== Hive per-agent cgroup limits under Podman (#29626) ==\nimage=%s\nunit flags: %s\n' \
   "$IMAGE" "${unit_flags[*]:-none}"
