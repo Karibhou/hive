@@ -1761,6 +1761,7 @@
     .ham-issue-closed a.ham-issue-closed-chip:hover { color: var(--text); }
     .ham-issue-closed .ham-closed-not-planned { color: var(--text-faint); font-style: italic; }
     .ham-issue-refs-chip { flex: 0 0 auto; margin-left: var(--sp-1); font-style: italic; }
+    .ham-issue-parent-chip { flex: 0 0 auto; margin-left: var(--sp-1); font-style: italic; }
     .ham-title-tag { flex: 0 0 auto; font-family: var(--font-mono); }
     .ham-credits { flex: 0 0 auto; display: inline-flex; align-items: baseline; white-space: nowrap; }
     .ham-credit { font-family: var(--font-mono); }
@@ -2712,6 +2713,8 @@
     .ham-pr-group-issue:last-child::before { bottom: 50%; }
     .ham-pr-group-issue::after { content: ''; position: absolute; left: calc(var(--ham-pr-group-rail) - 3px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent, var(--line-strong)); }
     .ham-pr-group-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
+    .ham-pr-group-caption { position: relative; display: flex; align-items: center; margin: 0; padding: var(--sp-1) 0; font-size: var(--fs-xs); color: var(--muted); }
+    .ham-pr-group-caption::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
     .ham-pr-group-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-1) 0; }
     .ham-pr-group-issue > .ham-row-tools { display: contents; }
     .ham-pr-group-issue > .ham-row-head { flex: 1 1 0; align-items: center; gap: var(--sp-2); }
@@ -37703,6 +37706,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        row of the list in its own right (its first issue is not on the board)
        counts itself too; the heading is then that row.
 
+       The heading counts apart what the pull request closes and what it only
+       references (hivecommons/hive#29629), so it never says it fixes an issue
+       it will not close, and a caption over the lines says they are issues
+       linked to the pull request, not sub-issues of it.
+
        While the list is sorted and paged, a group is one entry: its lead issue
        stands in for all of them (stageTrackerPRGroupFold), so nothing can
        split it. */
@@ -37795,6 +37803,38 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     // ---- drawing ----
+    // Pure: does the pull request only reference this issue — a `Refs #N`, a
+    // `(#N, part 1)` title or a first-paragraph mention — rather than close
+    // it (hivecommons/hive#29629)? Either side's evidence suffices: the
+    // issue's own claim evidence (claim_reference, the fact the refs chip
+    // draws) or the pull request's own link list (linked_issues[].via, the
+    // same soft values the issue slot reads).
+    function stageTrackerPRGroupRefsOnly(issue, subject) {
+      if (!issue || issue.kind !== 'issue') return false;
+      if (issue.claim_reference) return true;
+      const linked = Array.isArray(subject && subject.linked_issues) ? subject.linked_issues : [];
+      const li = linked.find(l => l && Number(l.number) === Number(issue.number));
+      return !!li && STAGE_TRACKER_SOFT_LINK_VIAS.indexOf(li.via || '') >= 0;
+    }
+    // Pure: { fixes, refs } over a group's issues — how many the pull request
+    // closes and how many it only references — read from the whole payload,
+    // so a filter changes which issues are drawn, never the counts.
+    function stageTrackerPRGroupCounts(unit, subject, items) {
+      const byKey = {};
+      (items || []).forEach(it => { if (it) byKey[stageTrackerItemKey(it)] = it; });
+      let refs = 0;
+      unit.group.issues.forEach(k => { if (stageTrackerPRGroupRefsOnly(byKey[k], subject)) refs++; });
+      return { fixes: unit.group.issues.length - refs, refs: refs };
+    }
+    // Pure: how many of an issue's sub-issues are still open, 0 when it is
+    // not a parent. The same facts the Tracking word reads (open_children,
+    // children totals), so a parent listed among the issues a pull request
+    // links can be recognized as one (hivecommons/hive#29629).
+    function stageTrackerPRGroupOpenChildren(item) {
+      if (!item || item.kind !== 'issue') return 0;
+      const c = item.children, total = Number(c && c.total) || 0, done = Number(c && c.completed) || 0;
+      return Math.max(Number(item.open_children) || 0, total > done ? total - done : 0);
+    }
     // Pure: { subject, state } of the group's line: the pull request and its
     // own resolved state. A payload that lists it only on its issues gives the
     // state of the first issue that adds nothing of its own, and only its stage
@@ -37814,16 +37854,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return starred ? tools.replace('<span class="ham-row-tools">', '<span class="ham-row-tools"><span class="ham-star ham-star-sign" role="img" aria-label="An issue in this group is starred" title="An issue in this group is starred">★</span>') : tools;
     }
     // One issue: star, chips, number, title. It says something of its own only
-    // when the server marks the decision or the marker as the issue's.
+    // when the server marks the decision or the marker as the issue's. A
+    // reference link keeps its refs chip, and an issue that is itself a
+    // parent carries a parent chip, so the lines read as the linked issues
+    // they are (hivecommons/hive#29629).
     function stageTrackerPRGroupIssueHtml(item, subject, ctx) {
       const state = stageTrackerSimpleState(item);
       const number = Number(item.number) || 0;
       const chips = (ctx.repoChips ? stageTrackerRepoChipHtml(item.repo, ctx) : '') + stageTrackerBasePillHtml(subject.base_ref, subject.number);
-      const refs = item.claim_reference ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
+      const refsOnly = stageTrackerPRGroupRefsOnly(item, subject);
+      const refs = refsOnly ? `<span class="ham-badge ham-issue-refs-chip" title="${esc(STAGE_TRACKER_SOFT_LINK_TIP)}">refs</span>` : '';
+      const kids = stageTrackerPRGroupOpenChildren(item);
+      const parent = kids > 0 ? `<span class="ham-badge ham-issue-parent-chip" title="${esc('Parent issue with ' + kids + ' open sub-issue' + (kids === 1 ? '' : 's') + (refsOnly ? '; the pull request only references it, so it stays open when it merges' : ''))}">parent</span>` : '';
       const marks = (state.own ? stageTrackerSimpleMarkerHtml(item, state) : '') + stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       return `<li class="ham-sub ham-pr-group-issue" tabindex="-1" data-ham-sub-key="${esc(stageTrackerItemKey(item))}"${state.own ? ' data-ham-own="1"' : ''}>
           ${stageTrackerRowToolsHtml(item)}
-          <div class="ham-row-head">${typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(item, true) : ''}${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
+          <div class="ham-row-head">${typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(item, true) : ''}${stageTrackerIssueLeadIcon(item)}${chips}<a class="ham-ref" href="${esc(item.url || '#')}" target="_blank" rel="noopener" aria-label="#${number} (opens GitHub in a new tab)">#${number}</a>${refs}${parent}${stageTrackerTitleHtml(item.title || '')}${stageTrackerSimpleOtherPRs(item, subject).join('')}<span class="ham-pr-group-marks">${marks}</span></div>
           ${state.own ? stageTrackerSimpleWhyHtml(item, state) : ''}
           ${stageTrackerNotesPanelHtml(item, hamNotesCtx(item))}
         </li>`;
@@ -37836,7 +37882,17 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const { subject, state } = stageTrackerPRGroupLead(unit, ctx.items);
       const number = unit.group.number, all = unit.group.issues.length, here = unit.issues.length;
       const open = _stageTrackerSimpleExpanded.has(unit.group.key);
-      const says = `fixes ${all} issues${here < all ? ' · showing ' + here : ''}`;
+      // What the line says the pull request does with the issues: the ones it
+      // closes and the ones it only references are counted apart, so it never
+      // claims to fix an issue it will not close, and a pull request that
+      // only references its issues says so without any "fixes" at all
+      // (hivecommons/hive#29629).
+      const counts = stageTrackerPRGroupCounts(unit, subject, ctx.items);
+      const says = [
+        counts.fixes ? 'fixes ' + counts.fixes + (counts.fixes === 1 ? ' issue' : ' issues') : '',
+        counts.refs ? 'refs ' + counts.refs + (counts.refs === 1 ? ' issue' : ' issues') : '',
+        here < all ? 'showing ' + here : ''
+      ].filter(Boolean).join(' · ');
       const link = stageTrackerPRRef(number, subject.url, subject.author_kind || '', subject.author, subject.title, subject.title || '', false);
       const notes = stageTrackerNotesButtonHtml(subject, hamNotesCtx(subject));
       const starred = unit.issues.some(it => stageTrackerItemStarred(it, ctx.starred));
@@ -37845,7 +37901,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         <div class="ham-row-head ham-train-head">${typeof stageTrackerProvenanceIconHtml === 'function' ? stageTrackerProvenanceIconHtml(subject) : ''}<span class="ham-train-chip">Pull request ${link} · ${esc(says)}</span>${stageTrackerTitleHtml(subject.title || '')}<span class="ham-pr-group-marks">${stageTrackerSimpleMarkerHtml(subject, state)}${notes}</span></div>
         ${stageTrackerSimpleWhyHtml(subject, state)}
         ${stageTrackerSimpleStripRowHtml(subject, subject, state, stageTrackerSimpleTrain(lead, stages), unit.group.key, open, nowMs)}
-        <ul class="ham-pr-group-list" role="list" aria-label="${esc((here < all ? here + ' of ' + all : all) + ' issues fixed by pull request #' + number)}">${unit.issues.map(it => stageTrackerPRGroupIssueHtml(it, subject, ctx)).join('')}</ul>
+        <ul class="ham-pr-group-list" role="list" aria-label="${esc((here < all ? here + ' of ' + all : all) + ' issues linked to pull request #' + number)}"><li class="ham-pr-group-caption" aria-hidden="true">Linked issues</li>${unit.issues.map(it => stageTrackerPRGroupIssueHtml(it, subject, ctx)).join('')}</ul>
         ${open ? stageTrackerSimpleDetailHtml(subject, subject, state, stages, ctx, nowMs) : stageTrackerNotesPanelHtml(subject, hamNotesCtx(subject))}
       </div>`;
     }

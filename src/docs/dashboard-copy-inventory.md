@@ -1254,13 +1254,19 @@ nothing.
 - **Words** — ≤ 6
 - **Held by** — `TestStageTrackerQuietWaits` (*what it waits for needs a decision…*)
 
-### `stageTrackerPRGroupRowHtml` (`tracker-pr-group.js`)
+### `stageTrackerPRGroupRowHtml` / `stageTrackerPRGroupIssueHtml` (`tracker-pr-group.js`)
 
-- **Reaches** — the line over the issues one pull request fixes: *Pull request #26674 · fixes 10 issues*, and
-  *· showing 3* when a filter hides some; the list's accessible name
-  *10 issues fixed by pull request #26674*, or
-  *3 of 10 issues fixed by pull request #26674* under a filter; the star's
-  *An issue in this group is starred*
+- **Reaches** — the line over the issues one pull request links:
+  *Pull request #26674 · fixes 9 issues · refs 1 issue* — a pull request
+  that only references its issues reads *refs 2 issues* and never says it
+  fixes any — and *· showing 3* when a filter hides some; the caption over
+  the lines *Linked issues*; the list's accessible name
+  *10 issues linked to pull request #26674*, or
+  *3 of 10 issues linked to pull request #26674* under a filter; on an
+  issue's line, the *refs* chip of a reference link and, on an issue with
+  open sub-issues, the *parent* chip, hovering
+  *Parent issue with 2 open sub-issues; the pull request only references it, so it stays open when it merges*;
+  the star's *An issue in this group is starred*
 - **Words** — ≤ 9 + the title
 - **Held by** — `stage_tracker_simple_view.test.js` (*issues fixed by one pull request are one heading with one strip, and a line each*)
 

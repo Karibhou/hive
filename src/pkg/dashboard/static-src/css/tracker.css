@@ -287,6 +287,8 @@
     .ham-issue-closed .ham-closed-not-planned { color: var(--text-faint); font-style: italic; }
     /* Issue slot naming an issue the PR only refers to (`Refs #N`, a `(#N, part 1)` title): a muted "refs" chip tells it from a closing link. */
     .ham-issue-refs-chip { flex: 0 0 auto; margin-left: var(--sp-1); font-style: italic; }
+    /* A listed issue that is itself a parent (open sub-issues) carries a muted "parent" chip, so it can be recognized as the parent (hivecommons/hive#29629). */
+    .ham-issue-parent-chip { flex: 0 0 auto; margin-left: var(--sp-1); font-style: italic; }
     .ham-title-tag { flex: 0 0 auto; font-family: var(--font-mono); }
     /* Role credit badges (hivecommons/hive#23629): one per role, in order,
        separated by a quiet dot; the glyph tells the roles apart. */
@@ -1946,6 +1948,11 @@
     .ham-pr-group-issue:last-child::before { bottom: 50%; }
     .ham-pr-group-issue::after { content: ''; position: absolute; left: calc(var(--ham-pr-group-rail) - 3px); top: calc(50% - 3px); width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--ham-train-accent, var(--line-strong)); }
     .ham-pr-group-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
+    /* The caption over the issue lines: they are issues linked to the pull
+       request, not sub-issues of it (hivecommons/hive#29629). It carries the
+       rail, like every line of the group, but no dot. */
+    .ham-pr-group-caption { position: relative; display: flex; align-items: center; margin: 0; padding: var(--sp-1) 0; font-size: var(--fs-xs); color: var(--muted); }
+    .ham-pr-group-caption::before { content: ''; position: absolute; left: var(--ham-pr-group-rail); top: calc(-1 * var(--sp-2)); bottom: 0; border-left: var(--line-width) solid var(--ham-train-accent, var(--line-strong)); }
     .ham-pr-group-issue { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-1) 0; }
     .ham-pr-group-issue > .ham-row-tools { display: contents; }
     .ham-pr-group-issue > .ham-row-head { flex: 1 1 0; align-items: center; gap: var(--sp-2); }

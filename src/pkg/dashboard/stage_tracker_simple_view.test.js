@@ -31,7 +31,7 @@ function load(overrides) {
     document: { querySelectorAll: () => [], getElementById: () => null, createElement: () => ({ appendChild() {}, addEventListener() {} }) },
     renders: 0,
     _stageTracker: null, _stageTrackerFilter: { page: 3 }, _stageTrackerPreparationInline: [],
-    STAGE_TRACKER_TERMINAL: 110, STAGE_TRACKER_SOFT_LINK_TIP: 'soft link',
+    STAGE_TRACKER_TERMINAL: 110, STAGE_TRACKER_SOFT_LINK_TIP: 'soft link', STAGE_TRACKER_SOFT_LINK_VIAS: ['refs', 'title', 'mention'],
     STAGE_TRACKER_ACTION_WORDS: {},
     stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number,
     stageTrackerRefOf: it => it.repo + '#' + it.number,
@@ -418,7 +418,7 @@ test('a train the lane orders names its first listed member', () => {
 
 // ---- pull request groups ----
 const file = name => fs.readFileSync(path.join(__dirname, 'static-src/js', name + '.js'), 'utf8');
-function groupBoard(numbers, prSimple, own) {
+function groupBoard(numbers, prSimple, own, fields) {
   const app = load({
     stageTrackerPRKey: (repo, n) => repo + '/pr#' + n,
     stageTrackerItemStarred: (it, stars) => !!stars && stars.has(it.number),
@@ -427,9 +427,9 @@ function groupBoard(numbers, prSimple, own) {
   });
   vm.runInContext(file('tracker-pr-group'), app);
   const pr = Object.assign({}, noisy, { nested_under: numbers[0], simple: Object.assign({ stage: 'PR in progress', fact: 'fixing', needs_decision: false }, prSimple) });
-  const issues = numbers.map(n => ({ kind: 'issue', repo: 'acme/api', number: n, title: 'Issue ' + n, created_at: '2026-12-03T12:00:00Z',
+  const issues = numbers.map(n => Object.assign({ kind: 'issue', repo: 'acme/api', number: n, title: 'Issue ' + n, created_at: '2026-12-03T12:00:00Z',
     linked_prs: [{ number: 7, title: pr.title, drawn_under: numbers[0], merge_train: pr.merge_train }],
-    simple: Object.assign({}, pr.simple, { pr: 7, needs_decision: false }, (own || {})[n]) }));
+    simple: Object.assign({}, pr.simple, { pr: 7, needs_decision: false }, (own || {})[n]) }, (fields || {})[n]));
   app._stageTracker = { items: [pr].concat(issues) };
   const draw = (shown, stars) => {
     const { rows, units } = app.stageTrackerPRGroupFold(shown || issues, app.stageTrackerPRGroups(app._stageTracker.items));
@@ -455,11 +455,48 @@ test('issues fixed by one pull request are one heading with one strip, and a lin
   assert.deepEqual(lines.map(l => /Issue \d/.exec(l)[0]), ['Issue 3', 'Issue 4', 'Issue 5']);
   for (const l of lines) assert.ok(!l.includes('ham-strip') && !l.includes('ham-lead-act') && !l.includes('#7'), l);
   assert.match(row.html, /role="group" aria-label="Pull request #7 fixes 3 issues"/);
-  assert.match(row.html, /<ul class="ham-pr-group-list" role="list" aria-label="3 issues fixed by pull request #7">/);
+  assert.match(row.html, /<ul class="ham-pr-group-list" role="list" aria-label="3 issues linked to pull request #7">/);
+  assert.match(row.html, /<li class="ham-pr-group-caption" aria-hidden="true">Linked issues<\/li>/, 'the lines are said to be the linked issues they are');
+  assert.equal((row.html.match(/Linked issues/g) || []).length, 1, 'the caption once');
   assert.match(draw(issues.slice(1))[0].html, /aria-label="Pull request #7 fixes 3 issues · showing 2"/);
   // The pull request on a row of its own is that heading, not a second row.
   const both = draw([pr].concat(issues));
   assert.deepEqual([both.length, both[0].key], [1, 'acme/api/pr#7']);
+});
+
+// hivecommons/hive#29629: the heading counts apart the issues the pull
+// request closes and the ones it only references, so a mixed group no longer
+// says it fixes them all, and the referenced parent can be recognized.
+test('a mixed group counts the issues the pull request only references apart', () => {
+  const fields = { 8: { claim_reference: true, children: { total: 3, completed: 1 } } };
+  const { draw } = groupBoard([3, 4, 8], {}, null, fields);
+  const html = draw()[0].html;
+  assert.match(words(html.match(/<span class="ham-train-chip">[\s\S]*?<\/span>/)[0]), /^Pull request #7 · fixes 2 issues · refs 1 issue$/);
+  assert.match(html, /role="group" aria-label="Pull request #7 fixes 2 issues · refs 1 issue"/);
+  assert.match(html, /<ul class="ham-pr-group-list" role="list" aria-label="3 issues linked to pull request #7">/);
+  const lines = linesOf(html);
+  assert.ok(!lines[0].includes('ham-issue-refs-chip') && !lines[0].includes('ham-issue-parent-chip'), 'a closing link carries no chip');
+  assert.match(lines[2], /class="ham-badge ham-issue-refs-chip" title="soft link">refs</, 'the referenced issue keeps its refs chip');
+  assert.match(lines[2], /class="ham-badge ham-issue-parent-chip" title="Parent issue with 2 open sub-issues; the pull request only references it, so it stays open when it merges">parent</, 'the parent says it is one and that it stays open');
+});
+
+// A reference the pull request's own text yields (linked_issues via), with
+// no claim evidence on the issue, counts as a reference too.
+test('a reference read from the pull request\'s own links counts, with no claim evidence', () => {
+  const { app, draw } = groupBoard([3, 4]);
+  app._stageTracker.items[0].linked_issues = [{ number: 3, via: 'refs', listed: true, state: 'open' }, { number: 4, via: '', listed: true, state: 'open' }];
+  const html = draw()[0].html;
+  assert.match(words(html.match(/<span class="ham-train-chip">[\s\S]*?<\/span>/)[0]), /^Pull request #7 · fixes 1 issue · refs 1 issue$/);
+  const lines = linesOf(html);
+  assert.ok(lines[0].includes('ham-issue-refs-chip') && !lines[1].includes('ham-issue-refs-chip'), 'the chip follows the same evidence');
+});
+
+test('a pull request that only references its issues does not say it fixes any', () => {
+  const { draw } = groupBoard([3, 4], {}, null, { 3: { claim_reference: true }, 4: { claim_reference: true } });
+  const html = draw()[0].html;
+  assert.match(words(html.match(/<span class="ham-train-chip">[\s\S]*?<\/span>/)[0]), /^Pull request #7 · refs 2 issues$/);
+  assert.match(html, /role="group" aria-label="Pull request #7 refs 2 issues"/);
+  assert.ok(!html.includes('>fixes '), 'no claim to fix anything');
 });
 
 test('one issue, or none, keeps its ordinary row', () => {
