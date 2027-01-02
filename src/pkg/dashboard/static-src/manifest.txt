@@ -248,6 +248,7 @@ js/plan-agent-controls.js
 js/acmm.js
 js/version.js
 js/version-restart.js
+js/sse-token-stream.js
 js/sse-bootstrap.js
 js/spatial-nav.js
 js/tv-ticker.js

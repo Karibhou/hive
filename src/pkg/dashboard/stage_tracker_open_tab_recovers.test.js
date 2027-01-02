@@ -47,12 +47,14 @@ function element() {
   return el;
 }
 
-function openTab(kept) {
+function openTab(kept, token) {
   let now = START, reloads = 0;
-  const timers = new Map(), els = new Map(), logged = [], reads = [], streams = [];
+  const timers = new Map(), els = new Map(), logged = [], reads = [], streams = [], urls = [], events = [];
   let timerId = 0;
   // status: what every request gets; hang: requests never answer.
-  const server = { status: 200, hang: false, items: [], build: 'aaaaaaa1' };
+  // token: what /api/events accepts; refuse: an EventSource gets an error;
+  // board: what /api/status answers.
+  const server = { status: 200, hang: false, items: [], build: 'aaaaaaa1', token: '', refuse: false, board: null };
   class Clock extends Date {
     constructor(...args) { if (args.length) super(...args); else super(now); }
     static now() { return now; }
@@ -67,12 +69,24 @@ function openTab(kept) {
     ok: status >= 200 && status < 300, status, headers: { get: k => (headers || {})[k] || null },
     text: async () => JSON.stringify(body), json: async () => { if (status !== 200) throw new Error('not JSON'); return body; },
   });
+  function eventStream(opts) {
+    if (!server.token || opts.headers.Authorization !== 'Bearer ' + server.token) return new Response('{}', { status: 401 });
+    let out;
+    const body = new ReadableStream({ start(c) { out = c; } });
+    const conn = { closed: false, send: async bytes => { out.enqueue(Buffer.from(bytes)); await settle(); }, end: async () => { out.close(); await settle(); } };
+    opts.signal.addEventListener('abort', () => { conn.closed = true; try { out.error(new Error('aborted')); } catch { /* already ended */ } });
+    events.push(conn);
+    return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+  }
   function fetch(url, opts) {
     const signal = opts && opts.signal;
+    urls.push(String(url));
     if (url === '/api/stage-tracker') reads.push(now - START);
     if (server.hang) return new Promise((resolve, reject) => { if (signal) signal.addEventListener('abort', () => reject(new Error('aborted'))); });
     if (server.status !== 200) return Promise.resolve(reply(server.status, 'restarting'));
     if (url === '/api/version') return Promise.resolve(reply(200, { hash: server.build }));
+    if (url === '/api/status' && server.board) return Promise.resolve(reply(200, server.board));
+    if (url === '/api/events') return Promise.resolve(eventStream(opts));
     if (url !== '/api/stage-tracker') return new Promise(() => {});
     const etag = JSON.stringify(server.items), at = new Clock().toISOString();
     const headers = { ETag: etag, 'X-Hive-Stage-Tracker-Generated-At': at, 'X-Hive-Stage-Tracker-Source': 'stale' };
@@ -91,13 +105,15 @@ function openTab(kept) {
   };
   window.window = window.self = window;
   window.__hiveSkinBoot = { layouts: { desktop: { order: [], hide: [], collapse: [], spans: {}, regions: {}, widgets: {} } }, active: 'default' };
+  const local = storage();
+  if (token) local.setItem('hive-token', token);
   const noop = class { observe() {} unobserve() {} disconnect() {} postMessage() {} close() {} send() {} addEventListener() {} };
   const ctx = vm.createContext({
-    window, document, localStorage: storage(), sessionStorage: kept || storage(), history: { replaceState() {}, pushState() {}, state: null }, performance: { now: () => now },
+    window, document, localStorage: local, sessionStorage: kept || storage(), history: { replaceState() {}, pushState() {}, state: null }, performance: { now: () => now },
     console: { log() {}, info() {}, debug() {}, warn() {}, error(...a) { logged.push(a.map(x => (x && x.message) || String(x)).join(' ')); } },
     queueMicrotask, EventTarget, Event, CustomEvent, URL, URLSearchParams, AbortController, AbortSignal, TextEncoder, TextDecoder, Blob, FormData, structuredClone, Response, Headers,
     crypto: globalThis.crypto, atob, btoa, Date: Clock, CSS: { escape: String },
-    EventSource: class { constructor() { this.on = {}; streams.push(this); } addEventListener(type, fn) { (this.on[type] ||= []).push(fn); } close() { this.closed = true; } },
+    EventSource: class { constructor() { this.on = {}; streams.push(this); if (server.refuse) setTimer(() => { if (!this.closed) this.onerror(); }, 0); } addEventListener(type, fn) { (this.on[type] ||= []).push(fn); } close() { this.closed = true; } },
     WebSocket: noop, MutationObserver: noop, ResizeObserver: noop, IntersectionObserver: noop, BroadcastChannel: noop, Notification: noop,
     ...Object.fromEntries(['navigator', 'location', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'fetch', 'scrollTo'].map(k => [k, window[k]])),
   });
@@ -114,7 +130,7 @@ function openTab(kept) {
   };
   ctx.stageTrackerAnimateMoves = ctx.stageTrackerRenderLabelDialog = () => {};
   return {
-    ctx, server, logged, reads, streams, run, els,
+    ctx, server, logged, reads, streams, urls, events, run, els,
     rows: () => rows.map(k => Number(k.split('#')[1])).sort((a, b) => a - b),
     drawable: on => { drawable = on; },
     reloads: () => reloads,
@@ -433,4 +449,106 @@ test('after the reload a hive that is still starting does not leave the board bl
   await tab.read();
   assert.deepEqual(tab.rows(), [1, 2], 'the kept board');
   assert.equal(tab.says(), 'not updating: retrying · data from 1m ago');
+});
+
+// ---- signed in with only the dashboard token (hivecommons/hive#29663) ----
+const TOKEN = 'sekret-29663';
+const WATCHDOG = 'setInterval(() => sseWatchdogTick(false), SSE_WATCHDOG_TICK_MS)';
+// The status frames the page was given to draw.
+const drawnBy = tab => { const drawn = []; tab.ctx.render = d => drawn.push(d.n); return drawn; };
+const statusReads = tab => tab.urls.filter(u => u === '/api/status').length;
+
+test('a page that holds only the dashboard token gets live updates, and the token is in no URL', async () => {
+  const tab = openTab(null, TOKEN);
+  tab.server.token = TOKEN;
+  const drawn = drawnBy(tab);
+  tab.run('connect()');
+  await settle();
+  assert.equal(tab.streams.length, 0, 'an EventSource cannot send the token');
+  const conn = tab.events.at(-1);
+  await conn.send('retry: 3000\n\ndata: {"n":1}\n\n');
+  assert.deepEqual(drawn, [1], 'drawn without a reload');
+
+  // A frame may arrive in pieces, cut inside a character, and two at a time.
+  const bytes = Buffer.from('data: {"n":"é"}\n\ndata: {"n":3}\n\ndata: {"n":');
+  const cut = bytes.indexOf(0xa9);
+  await conn.send(bytes.subarray(0, 3));
+  await conn.send(bytes.subarray(3, cut));
+  assert.deepEqual(drawn, [1]);
+  await conn.send(bytes.subarray(cut));
+  assert.deepEqual(drawn, [1, 'é', 3], 'the unfinished frame waits');
+
+  await tab.pass(5000);
+  await conn.send('4}\r\n\r\nevent: keepalive\ndata: 1\n\n');
+  assert.deepEqual(drawn, [1, 'é', 3, 4], 'a keepalive is not a status');
+  assert.equal(tab.run('_sseLastFrameAtMs === Date.now()'), true, 'but it shows the stream is alive');
+  assert.deepEqual(tab.urls.filter(u => u.includes(TOKEN)), []);
+});
+
+test('the stream read with the token reconnects after the hive restarts', async () => {
+  const tab = openTab(null, TOKEN);
+  tab.server.token = TOKEN;
+  const drawn = drawnBy(tab);
+  tab.run('connect()');
+  await settle();
+  const before = tab.events.length;
+  tab.server.status = 503;
+  await tab.events.at(-1).end();
+  assert.equal(tab.run('_sseWasDown'), true);
+  await tab.pass(10000);
+  assert.equal(tab.events.length, before);
+  tab.server.status = 200;
+  await tab.pass(3000);
+  assert.equal(tab.events.length, before + 1);
+  assert.equal(tab.run('_sseWasDown'), false);
+  await tab.events.at(-1).send('data: {"n":7}\n\n');
+  assert.deepEqual(drawn, [7]);
+  tab.run('connect()');
+  assert.equal(tab.events[before].closed, true, 'a replaced stream is closed');
+});
+
+test('a token pasted after the page opened is used at the next try', async () => {
+  const tab = openTab();
+  tab.server.token = TOKEN;
+  tab.server.refuse = true;
+  tab.run('connect()');
+  await tab.pass(1);
+  assert.equal(tab.events.length, 0);
+  tab.ctx.window.hiveSendsDashboardToken = () => true;
+  const asked = tab.urls.filter(u => u === '/api/events').length;
+  await tab.pass(3000);
+  assert.equal(tab.urls.filter(u => u === '/api/events').length, asked + 1);
+});
+
+test('while the live stream keeps failing the page reads the status itself, and stops when it is back', async () => {
+  const tab = openTab();
+  const drawn = drawnBy(tab);
+  tab.server.refuse = true;
+  tab.server.board = { n: 1 };
+  tab.run('connect(); ' + WATCHDOG);
+  await tab.pass(15000);
+  assert.equal(drawn.at(-1), 1);
+  tab.server.board = { n: 2 };
+  await tab.pass(15000);
+  assert.equal(drawn.at(-1), 2);
+
+  tab.server.refuse = false;
+  await tab.pass(3000);
+  tab.streams.at(-1).onopen();
+  await settle();
+  const read = statusReads(tab);
+  await tab.pass(60000);
+  assert.equal(statusReads(tab), read, 'a working stream needs no reads');
+});
+
+test('a stream that refuses the token does not drop it, and the status is still read', async () => {
+  const tab = openTab(null, TOKEN);
+  tab.server.token = 'another';
+  const drawn = drawnBy(tab);
+  tab.server.board = { n: 1 };
+  tab.run('connect(); ' + WATCHDOG);
+  await tab.pass(30000);
+  assert.equal(tab.events.length, 0);
+  assert.equal(drawn.at(-1), 1);
+  assert.equal(tab.ctx.localStorage.getItem('hive-token'), TOKEN);
 });

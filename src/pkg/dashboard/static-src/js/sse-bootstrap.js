@@ -40,12 +40,18 @@
         _sseWasDown = true;
         connect();
       }
-      if (idle || force) refreshStatus();
+      // While the stream is down nothing else brings the status: a refused
+      // stream retries every few seconds and is never idle long enough to
+      // count as silent, so read it on every tick until a frame arrives
+      // (hivecommons/hive#29663).
+      if (force || _sseWasDown) refreshStatus();
     }
     function connect() {
       if (_eventSourceReconnectTimer) { clearTimeout(_eventSourceReconnectTimer); _eventSourceReconnectTimer = null; }
       if (_eventSource) { _eventSource.onerror = null; _eventSource.onmessage = null; _eventSource.close(); _eventSource = null; }
-      const source = new EventSource('/api/events');
+      // Chosen at every attempt: the token may be entered after the page opened.
+      const withToken = typeof window.hiveSendsDashboardToken === 'function' && window.hiveSendsDashboardToken();
+      const source = withToken ? openTokenEventStream('/api/events') : new EventSource('/api/events');
       _eventSource = source;
       if (window.HIVE_READER) window.hiveReaderAttach(source);
       _sseOpenedAtMs = Date.now();

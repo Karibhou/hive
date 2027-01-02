@@ -856,6 +856,44 @@ func TestAuthMiddleware_AcceptsBearerToken(t *testing.T) {
 	}
 }
 
+// The dashboard reads /api/events with the token in the Authorization header
+// (js/sse-token-stream.js). Nothing else may open the stream: not an anonymous
+// request, not a wrong token, not the token in the URL (#29663).
+func TestAuthMiddleware_EventStreamNeedsTokenHeader(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	s := NewServerWithAuth(0, "secret-token-123", logger)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	for _, tc := range []struct {
+		name, query, authorization string
+		want                       int
+	}{
+		{"anonymous", "", "", http.StatusUnauthorized},
+		{"wrong token", "", "Bearer wrong", http.StatusUnauthorized},
+		{"token in the URL", "?token=secret-token-123", "", http.StatusUnauthorized},
+		{"token in the header", "", "Bearer secret-token-123", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/events"+tc.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.authorization != "" {
+				req.Header.Set("Authorization", tc.authorization)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+		})
+	}
+}
+
 func TestAuthMiddleware_RejectsQueryToken(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	s := NewServerWithAuth(0, "secret-token-123", logger)

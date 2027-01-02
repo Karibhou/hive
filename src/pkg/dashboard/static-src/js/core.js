@@ -204,6 +204,10 @@
           opts.headers['Authorization'] = 'Bearer ' + _authToken;
         }
       }
+      // Whether this page authenticates with the dashboard token, and so needs
+      // a live stream that can send it (js/sse-token-stream.js). It answers
+      // yes or no; the token itself stays in here.
+      window.hiveSendsDashboardToken = function() { return !!_authToken; };
       window.fetch = async function(url, opts) {
         opts = opts || {};
         const method = (opts.method || 'GET').toUpperCase();
