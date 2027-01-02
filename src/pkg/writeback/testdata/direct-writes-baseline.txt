@@ -35,7 +35,8 @@ raw pkg/github/issue_close.go 5
 raw pkg/github/issue_recheck_soak.go 1
 raw pkg/github/issue_request_review.go 1
 raw pkg/github/issue_request_watcher.go 2
-raw pkg/github/issue_unpark_command.go 9
+raw pkg/github/issue_unpark_command.go 8
+raw pkg/github/issue_unpark_label_driven.go 1
 raw pkg/github/pr_contributor_link.go 1
 raw pkg/github/pr_issue_link.go 2
 raw pkg/github/pr_level_hold.go 5
