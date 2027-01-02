@@ -1,13 +1,16 @@
 name: Vacuous-tests ratchet
 
-# Fails a PR that adds a Go test which asserts nothing (no t.Error*/Fatal*/
-# Fail* and no helper taking t). Grandfathered tests are listed in
-# src/.vacuous-tests-baseline.txt, which may only shrink; a deliberate smoke
-# test carries a `// vacuous: <reason>` comment (#28798).
+# Fails a PR that adds a test which asserts nothing: a Go test with no
+# t.Error*/Fatal*/Fail* and no helper taking t that can fail (#28798, #29365),
+# or a node test (*.test.js, anywhere in the repository) with no assert*,
+# t.fail/error/fatal/skip or throw, its own or a same-file helper's (#29632).
+# Grandfathered tests are listed in src/.vacuous-tests-baseline.txt, which may
+# only shrink; a deliberate smoke test carries a `// vacuous: <reason>` comment.
 on:
   pull_request:
     paths:
       - 'src/**/*_test.go'
+      - '**/*.test.js'
       - 'src/.vacuous-tests-baseline.txt'
       - 'src/cmd/check-vacuous-tests/**'
       - '.github/workflows/vacuous-tests-ratchet.yml'
@@ -29,7 +32,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: src
+          # The Go module, plus every node suite wherever it lives.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /src/
+            *.test.js
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -42,4 +49,4 @@ jobs:
 
       - name: Check for new assert-nothing tests
         working-directory: src
-        run: go run ./cmd/check-vacuous-tests -baseline .vacuous-tests-baseline.txt .
+        run: go run ./cmd/check-vacuous-tests -baseline .vacuous-tests-baseline.txt -js .. .

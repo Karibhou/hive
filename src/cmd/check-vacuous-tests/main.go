@@ -14,10 +14,15 @@
 //     function (race-detector smoke tests, panic-contract tests), or
 //   - listed in the baseline, which only ever shrinks: a new finding fails.
 //
-// Usage (from src/): go run ./cmd/check-vacuous-tests [-baseline file] [-write] [root]
+// With -js the gate also reads the node suites, every *.test.js under that
+// directory, by the rules in js.go (hivecommons/hive#29632).
+//
+// Usage (from src/): go run ./cmd/check-vacuous-tests [-baseline file] [-js dir] [-write] [root]
 //
 // Baseline format: one "<path> <TestName>" per line, path relative to root,
-// optionally followed by "# reason". Blank lines and # lines are ignored.
+// optionally followed by "# reason". Blank lines and # lines are ignored. A
+// node test is `<path> "<test name>"`, a Go-quoted string, path relative to
+// the -js directory.
 package main
 
 import (
@@ -33,6 +38,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -48,7 +54,16 @@ type Finding struct {
 	Line int
 }
 
-func (f Finding) key() string { return f.Path + " " + f.Name }
+func (f Finding) isJS() bool { return strings.HasSuffix(f.Path, jsTestSuffix) }
+
+// key is the finding's baseline entry. A node test's name is free text, so it
+// is quoted.
+func (f Finding) key() string {
+	if f.isJS() {
+		return f.Path + " " + strconv.Quote(f.Name)
+	}
+	return f.Path + " " + f.Name
+}
 
 // Scan parses every *_test.go under root and returns the vacuous tests. Each
 // directory is one resolution scope: a helper a test passes t to is looked up
@@ -423,20 +438,38 @@ func ReadBaseline(r io.Reader) (map[string]bool, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if i := strings.Index(line, "#"); i >= 0 {
-			line = strings.TrimSpace(line[:i])
-		}
-		f := strings.Fields(line)
-		if len(f) != 2 {
+		k, ok := baselineKey(line)
+		if !ok {
 			return nil, fmt.Errorf("baseline line %d: want \"<path> <TestName>\", got %q", n, sc.Text())
 		}
-		k := f[0] + " " + f[1]
 		if set[k] {
 			return nil, fmt.Errorf("baseline line %d: duplicate entry %s", n, k)
 		}
 		set[k] = true
 	}
 	return set, sc.Err()
+}
+
+// baselineKey reads one baseline entry, without its trailing "# reason", as
+// the Finding.key it stands for.
+func baselineKey(line string) (string, bool) {
+	if path, rest, ok := strings.Cut(line, " "); ok && strings.HasSuffix(path, jsTestSuffix) {
+		rest = strings.TrimSpace(rest)
+		q, err := strconv.QuotedPrefix(rest)
+		if err != nil {
+			return "", false
+		}
+		after := strings.TrimSpace(rest[len(q):])
+		return path + " " + q, after == "" || strings.HasPrefix(after, "#")
+	}
+	if i := strings.Index(line, "#"); i >= 0 {
+		line = line[:i]
+	}
+	f := strings.Fields(line)
+	if len(f) != 2 {
+		return "", false
+	}
+	return f[0] + " " + f[1], true
 }
 
 // Evaluate splits findings into new violations and stale baseline keys.
@@ -468,6 +501,7 @@ func main() {
 func run(args []string) int {
 	flags := flag.NewFlagSet("check-vacuous-tests", flag.ContinueOnError)
 	baseline := flags.String("baseline", ".vacuous-tests-baseline.txt", "baseline file")
+	jsRoot := flags.String("js", "", "also check the node suites (*.test.js) under this directory")
 	write := flags.Bool("write", false, "rewrite the baseline from current findings (seeding only)")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -481,19 +515,32 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "::error::", err)
 		return 2
 	}
+	if *jsRoot != "" {
+		js, err := ScanJS(*jsRoot)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "::error::", err)
+			return 2
+		}
+		found = append(found, js...)
+	}
 	if *write {
 		var b strings.Builder
 		b.WriteString("# Grandfathered assert-nothing tests (hivecommons/hive#28798). The list may only shrink:\n")
 		b.WriteString("# fix the test (make it fail when the code breaks) and delete its line, or mark a\n")
 		b.WriteString("# deliberate smoke test with `// vacuous: <reason>` in the function instead.\n")
+		written := map[string]bool{}
 		for _, f := range found {
-			fmt.Fprintf(&b, "%s %s\n", f.Path, f.Name)
+			// Two node tests of one file may share a name.
+			if k := f.key(); !written[k] {
+				written[k] = true
+				fmt.Fprintln(&b, k)
+			}
 		}
 		if err := os.WriteFile(*baseline, []byte(b.String()), 0o644); err != nil {
 			fmt.Fprintln(os.Stderr, "::error::", err)
 			return 2
 		}
-		fmt.Printf("wrote %d entries to %s\n", len(found), *baseline)
+		fmt.Printf("wrote %d entries to %s\n", len(written), *baseline)
 		return 0
 	}
 	fh, err := os.Open(*baseline)
@@ -512,6 +559,10 @@ func run(args []string) int {
 		fmt.Printf("::notice::baseline entry %q no longer matches a vacuous test; delete its line to lower the ratchet\n", k)
 	}
 	for _, f := range fresh {
+		if f.isJS() {
+			fmt.Printf("::error file=%s,line=%d::test %q asserts nothing: its callback has no assert* call, no t.fail/error/fatal/skip, no throw, and calls no same-file helper that does (one marked `setup-only:` does not count). Make it fail when the behavior breaks, or add `// vacuous: <reason>` if that is deliberate (#28798, #29632)\n", f.Path, f.Line, f.Name)
+			continue
+		}
 		fmt.Printf("::error file=src/%s,line=%d::%s asserts nothing: it has no t.Error*/t.Fatal*/t.Fail* call and passes t to no helper that can fail (a same-directory helper with no failure call, or one marked `// setup-only:`, does not count). Make it fail when the behavior breaks, or add `// vacuous: <reason>` if that is deliberate (#28798, #29365)\n", f.Path, f.Line, f.Name)
 	}
 	if len(fresh) > 0 {
