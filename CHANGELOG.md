@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.555.3)
+
+### Fixed
+
+- Self-hosted hives now load every dashboard stylesheet, script and icon the page asks for through the Node gateway, which previously answered 404 for them: the Throughput Flow panel, the work-flow and model-flow charts, Hive News and Meetings styling, the iOS home-screen icon and widget script, and the Ask panel component all render as they do on a hosted hive, and a guard test now fails whenever the page gains an embedded asset the gateway will not serve (#29627).
+- The countdown pill on the Activity Monitor's lit chevron is readable again ([#29639](https://github.com/hivecommons/hive/issues/29639)). Its text, clock and border were always the theme's info blue, which nearly vanished on a green or amber chevron; they now use the same colour as the chevron's own text, in every theme, skin and chevron state.
+
 ## 2027-01-02 (v6.555.2)
 
 ### Changed
