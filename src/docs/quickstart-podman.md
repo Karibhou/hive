@@ -16,6 +16,9 @@ that a process was spawned. Docker is not required and is not used.
 - **`aardvark-dns`** — `podman info --format '{{.Host.NetworkBackend}}'` should
   say `netavark`. Without it the gateway starts and cannot resolve `hive`, so
   `:3001` serves 502s.
+- Nothing extra for **per-agent memory and CPU limits**: the shipped unit turns
+  them on, with SELinux enforcing too. [How to check, and how to add them to an
+  older install](podman-standalone-quadlet.md#per-agent-memory-and-cpu-limits).
 - `git`, `openssl`, and a GitHub token (PAT or App) for the org the hive works on
 
 ### One command

@@ -1170,6 +1170,64 @@ hive_write_system_gitconfig() {
   echo "[entrypoint] agents commit as ${_hwsg_name} <${_hwsg_email}> (system gitconfig)"
 }
 
+# ── Per-agent memory and CPU limits: hand the cgroup to dev (#29626) ─────
+# hive gives every agent its own cgroup v2 child (src/crux/agentlimits), but it
+# runs as dev and the container's cgroup belongs to root, so it cannot create
+# one on its own. While still root: move every process into the `hive` leaf (a
+# cgroup with processes of its own cannot hand controllers to children), turn
+# the memory and cpu controllers on for children, and give dev exactly the two
+# things it then needs: the directory (to create agent-<name>) and
+# cgroup.procs (moving a process needs write on the common ancestor).
+#
+# The container's own memory.max and the other interface files stay root's.
+# Agents run as their own UIDs and get nothing here. Best effort: where the
+# cgroup is read-only (Docker and Kubernetes defaults) this changes nothing and
+# hive reports that limits are off.
+#
+# HIVE_CGROUP_ROOT and HIVE_PROC_SELF_CGROUP are TEST SEAMS, never set in
+# production.
+hive_delegate_agent_cgroups() {
+  _hdac_root="${HIVE_CGROUP_ROOT:-/sys/fs/cgroup}"
+  case "$(printf '%s' "${HIVE_AGENT_RESOURCE_LIMITS:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in
+    off|false|0|no|disabled) return 0 ;;
+  esac
+  # Only the root of this container's own cgroup namespace: never a host's
+  # tree. The host's real root cgroup has no memory.max.
+  [ "$(cat "${HIVE_PROC_SELF_CGROUP:-/proc/self/cgroup}" 2>/dev/null)" = "0::/" ] || return 0
+  [ -f "$_hdac_root/memory.max" ] || return 0
+  [ -w "$_hdac_root/cgroup.subtree_control" ] || return 0
+  grep -qw memory "$_hdac_root/cgroup.controllers" 2>/dev/null || return 0
+  _hdac_want="+memory"
+  if grep -qw cpu "$_hdac_root/cgroup.controllers"; then
+    _hdac_want="+memory +cpu"
+  fi
+
+  if ! mkdir -p "$_hdac_root/hive" 2>/dev/null; then
+    echo "[entrypoint] WARN: cannot create $_hdac_root/hive — agents run without their own memory and CPU limits (#29626)"
+    return 0
+  fi
+  # A process forked while the others move lands in the parent again and makes
+  # the controller write fail with EBUSY, so move and try again.
+  _hdac_ok=false
+  for _hdac_try in 1 2 3 4 5; do
+    for _hdac_pid in $(cat "$_hdac_root/cgroup.procs" 2>/dev/null); do
+      # 0 is a process outside this PID namespace; writing 0 would move us.
+      [ "$_hdac_pid" != "0" ] || continue
+      { printf '%s\n' "$_hdac_pid" > "$_hdac_root/hive/cgroup.procs"; } 2>/dev/null || true
+    done
+    if { printf '%s\n' "$_hdac_want" > "$_hdac_root/cgroup.subtree_control"; } 2>/dev/null; then
+      _hdac_ok=true
+      break
+    fi
+  done
+  if [ "$_hdac_ok" = "true" ] && chown dev "$_hdac_root" "$_hdac_root/cgroup.procs" 2>/dev/null; then
+    echo "[entrypoint] cgroup delegated to dev ($_hdac_want): each agent gets its own memory and CPU limit"
+  else
+    echo "[entrypoint] WARN: could not delegate $_hdac_root to dev — agents run without their own memory and CPU limits (#29626)"
+  fi
+  return 0
+}
+
 # Detect Kubernetes vs Docker environment
 IS_KUBERNETES=false
 if [ -n "${KUBERNETES_SERVICE_HOST:-}" ] || [ -f /var/run/secrets/kubernetes.io/serviceaccount/token ]; then
@@ -2976,6 +3034,9 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
   # below cannot write it. This is the ONLY git config any per-agent UID reads
   # — their $HOME (/data/home/agents/<name>) has no .gitconfig of its own.
   hive_write_system_gitconfig
+
+  # Last chance as root to give hive the cgroup its agent limits need (#29626).
+  hive_delegate_agent_cgroups
 
   # ── #5369: last chance to name a handover we missed ───────────────────
   # This is the final instruction of the root phase. Every root-phase write

@@ -678,6 +678,9 @@ jobs:
       env:
         HIVE_TEST_REQUIRE_BEHAVIOURAL: '1'
       run: bash src/deploy/test_entrypoint_system_gitconfig.sh
+    - name: Entrypoint agent cgroup delegation (#29626)
+      working-directory: .
+      run: bash src/deploy/test_entrypoint_agent_cgroups.sh
     - name: Entrypoint Copilot token symlink contract (#5529)
       working-directory: .
       run: bash src/deploy/test_entrypoint_symlinks.sh

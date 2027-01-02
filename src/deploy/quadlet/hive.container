@@ -105,6 +105,26 @@ Label=io.kubestellar.hive.runtime=podman
 # HIVE_PROXY_ADVISORY_OK=true is set deliberately — see the support matrix.
 AddCapability=NET_ADMIN
 
+# PER-AGENT MEMORY AND CPU LIMITS (#29626). Hive puts every agent in its own
+# cgroup so one runaway agent is killed at its own limit instead of taking the
+# host's memory. That needs two things Podman withholds by default:
+#
+#   Unmask=             mounts the container's OWN cgroup subtree writable. The
+#                       container has a private cgroup namespace, so the host's
+#                       tree and the limit on the whole container stay out of
+#                       reach. Nothing else is unmasked: do not widen to ALL.
+#   SecurityLabelType=  container_t may not write cgroup_t. container_init_t is
+#                       container-selinux's type for containers that manage
+#                       their own cgroups. SELinux stays enforcing and the MCS
+#                       separation is unchanged. No effect without SELinux.
+#
+# The entrypoint then hands the subtree to the unprivileged hive user before it
+# drops root. Either line missing turns the limits off and raises a dashboard
+# alert. What container_init_t allows beyond container_t is recorded in
+# src/docs/podman-standalone-quadlet.md.
+Unmask=/sys/fs/cgroup
+SecurityLabelType=container_init_t
+
 # Persistent state. The .volume unit is referenced by unit name so the
 # generated service orders itself after it.
 #
