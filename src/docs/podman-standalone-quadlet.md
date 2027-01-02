@@ -182,6 +182,54 @@ remove `HealthCmd=`.
   source tree. Force either shape with `HIVE_PODMAN_LAYOUT=source|quadlet` if you
   run it against a directory that is still mid-install (#4422).
 
+## Per-agent memory and CPU limits
+
+Hive runs each agent in its own cgroup with a memory and CPU limit, so an agent
+that runs away is killed at its own limit instead of using up the host's memory
+([#29626](https://github.com/hivecommons/hive/issues/29626)). This works out of
+the box with the shipped files. It needs all three of these:
+
+- `Unmask=/sys/fs/cgroup` in `hive.container`, which mounts the container's own
+  cgroup subtree writable. The container has a private cgroup namespace, so the
+  host's tree and the limit on the whole container stay out of its reach.
+- `SecurityLabelType=container_init_t` in `hive.container`. With SELinux
+  enforcing, the default `container_t` may not write cgroups. SELinux stays on
+  and no boolean has to change. Without SELinux the line has no effect.
+- A hive image whose entrypoint hands the subtree to the unprivileged `dev` user
+  before it drops root. It logs `cgroup delegated to dev` when it does.
+
+**What `container_init_t` adds.** It is the type container-selinux provides for
+containers that run systemd. Read from the upstream policy on 2027-01-02, it
+adds to `container_t`: writing cgroups; mount, unmount and remount rules for
+cgroup, proc, sysfs, tmpfs and device filesystems; sending to syslog;
+unconfined network ports; and relaying audit messages. The mount rules also
+need `CAP_SYS_ADMIN`, which this unit does not grant.
+
+**Check that it works.** Each agent has a directory with a finite `memory.max`:
+
+```sh
+podman exec hive sh -c 'grep . /sys/fs/cgroup/agent-*/memory.max'
+```
+
+If the limits cannot be applied, the dashboard shows an alert that names the
+agents and the reason.
+
+**An install from before these lines existed** gets them from a current checkout
+(add `--rootful` on a rootful install). Update the image too, then restart:
+
+```sh
+bin/hive-podman-update.sh reconcile apply
+systemctl --user restart hive.service
+```
+
+`HIVE_AGENT_MEMORY_MAX` and `HIVE_AGENT_CPU_MAX` in `hive.env` change the limits,
+and `HIVE_AGENT_RESOURCE_LIMITS=off` turns them off. See
+[env-vars.md](env-vars.md).
+
+An agent cannot change its own limit or another agent's, because agents run as
+their own UIDs and the cgroup belongs to `dev`. That protection depends on
+per-agent UIDs: an agent that runs as `dev` is limited, but could undo it.
+
 ## Unit search paths
 
 Quadlet reads units from these directories, in precedence order.

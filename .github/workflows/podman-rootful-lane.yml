@@ -287,6 +287,13 @@ jobs:
 
           exit "$status"
 
+      # Unlike the matrix above this covers the PR's own files: it reads the
+      # unit's settings and the entrypoint's delegation function from the
+      # checkout and runs them on the hive image's base. Real kernel limits, so
+      # it needs the cgroup delegation rootful Podman reliably has here.
+      - name: Per-agent cgroup limits with the shipped unit settings (#29626)
+        run: sudo -n bash src/deploy/probe_podman_agent_cgroups.sh
+
       # The probe's storage isolation is an acceptance criterion, so it is
       # checked rather than trusted. If a future edit ever pointed this lane at
       # a shared store, the probe's containers and the pulled image would land

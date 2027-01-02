@@ -141,3 +141,62 @@ func TestSandboxKickSizesLimitsForTheWholeFleet(t *testing.T) {
 		t.Fatalf("--cpus = %v, want a limit", spec.CPUs)
 	}
 }
+
+// TestResourceLimitsAlertNamesAgentsWithoutALimit: a hive that cannot apply
+// the limits says so on the dashboard, not only in one log line (#29626).
+func TestResourceLimitsAlertNamesAgentsWithoutALimit(t *testing.T) {
+	root, proc := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(proc, "self"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		filepath.Join(proc, "self", "cgroup"): "0::/\n",
+		filepath.Join(proc, "meminfo"):        "MemTotal:       16777216 kB\n",
+		// No cgroup.subtree_control: the cgroup cannot be handed down.
+		filepath.Join(root, "cgroup.controllers"): "cpu memory pids\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	origCtl, origPIDs := newAgentLimitsController, tmuxPanePIDs
+	t.Cleanup(func() { newAgentLimitsController, tmuxPanePIDs = origCtl, origPIDs })
+	newAgentLimitsController = func() *agentlimits.Controller { return &agentlimits.Controller{Root: root, Proc: proc} }
+	tmuxPanePIDs = func(*Manager, *AgentProcess) ([]int, error) { return []int{4242}, nil }
+	t.Setenv(agentlimits.EnvEnabled, "")
+	t.Setenv(agentlimits.EnvMemoryMax, "")
+	t.Setenv(agentlimits.EnvCPUMax, "")
+
+	m := testManager(0)
+	m.agents["scanner"] = &AgentProcess{Name: "scanner", tmuxSession: "hive-scanner"}
+	if got := m.ResourceLimitsAlert(); got != "" {
+		t.Fatalf("alert before any launch: %q", got)
+	}
+	m.applyResourceLimits(m.agents["scanner"])
+	got := m.ResourceLimitsAlert()
+	for _, want := range []string{"scanner", "cgroup.subtree_control", "reconcile apply", agentlimits.EnvEnabled + "=off"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("alert %q does not mention %q", got, want)
+		}
+	}
+
+	m.noteResourceLimitsResult("scanner", nil)
+	if got := m.ResourceLimitsAlert(); got != "" {
+		t.Fatalf("alert kept after the limit applied: %q", got)
+	}
+	m.noteResourceLimitsResult("removed", os.ErrPermission)
+	if got := m.ResourceLimitsAlert(); got != "" {
+		t.Fatalf("alert names an agent that no longer exists: %q", got)
+	}
+}
+
+// TestTmuxLimitFormatTakesTheAgentsOwnServer: a tmux server left outside the
+// agent's cgroup would fork unlimited processes for it.
+func TestTmuxLimitFormatTakesTheAgentsOwnServer(t *testing.T) {
+	if got := tmuxLimitFormat(&AgentProcess{UID: 2001}); got != "#{pid} #{pane_pid}" {
+		t.Errorf("own UID: format = %q, want the server pid too", got)
+	}
+	if got := tmuxLimitFormat(&AgentProcess{}); got != "#{pane_pid}" {
+		t.Errorf("shared UID: format = %q, want panes only", got)
+	}
+}

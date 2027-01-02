@@ -343,6 +343,21 @@ if need_file "${GATEWAY_UNIT}"; then
   fi
 fi
 
+# --- The unit grants what per-agent limits need, and no more (#29626) -------
+
+if [[ -f "${ROOT}/${UNIT}" ]]; then
+  if [[ "$(grep -E '^Unmask=' "${ROOT}/${UNIT}")" == "Unmask=/sys/fs/cgroup" ]]; then
+    ok
+  else
+    fail "${UNIT}: must carry exactly Unmask=/sys/fs/cgroup. Without it the cgroup is read-only and agents run with no memory limit; anything wider weakens the container (#29626)."
+  fi
+  if [[ "$(grep -E '^SecurityLabel' "${ROOT}/${UNIT}")" == "SecurityLabelType=container_init_t" ]]; then
+    ok
+  else
+    fail "${UNIT}: must carry exactly SecurityLabelType=container_init_t. container_t may not write cgroups, and labels must not be disabled (#29626)."
+  fi
+fi
+
 # --- Summary ----------------------------------------------------------------
 
 if [[ "$failures" -gt 0 ]]; then
