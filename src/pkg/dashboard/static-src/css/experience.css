@@ -39,6 +39,7 @@ body.onboarding-gate-open #oc-sidebar,
 body.onboarding-gate-open .oc-sidebar-resize,
 body.onboarding-gate-open #oc-bottom-bar,
 body.onboarding-gate-open .oc-nav-item,
+body.onboarding-gate-open #oc-agent-detail,
 body.onboarding-gate-open #hive-dashboard-root > [data-dashboard-section] {
   display: none !important;
 }

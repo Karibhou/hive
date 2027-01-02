@@ -86,6 +86,9 @@ func TestAgentOutOfQuotaTileStates(t *testing.T) {
 function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 ` + jsFunc(t, html, "agentIsDisabled") + `
 ` + jsFunc(t, html, "_agentNeedsLogin") + `
+const window = {};
+` + jsFunc(t, html, "agentProviderFleetLoggedIn") + `
+` + jsFunc(t, html, "agentLoginState") + `
 ` + jsFunc(t, html, "agentOutOfQuota") + `
 ` + jsFunc(t, html, "agentHeldByMode") + `
 ` + jsFunc(t, html, "agentSandboxRun") + `

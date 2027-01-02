@@ -1,0 +1,1 @@
+- The setup page's **Sign in** button now starts the sign-in of the provider your agents use instead of opening a squeezed agent panel below the page, and the step is done as soon as the sign-in succeeds rather than at the next status snapshot. An agent whose login state Hive cannot tell is no longer shown as logged in ([#29662](https://github.com/hivecommons/hive/issues/29662)).

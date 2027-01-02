@@ -616,7 +616,8 @@ func (s *Server) ownerProviderLogins() []string {
 
 // handleOnboardingStatus serves GET /api/onboarding/status: the required
 // getting-started steps, each with id, done and a one-line reason, plus the
-// reclaim deadline when one applies. Signed-in only: the auth middleware
+// reclaim deadline when one applies. The steps are derived per request from the
+// last snapshot plus the owner's current sign-ins. Signed-in only: the auth middleware
 // refuses unauthenticated callers before this runs, and the handler refuses
 // any request that reaches it without a resolved identity.
 func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) {
@@ -628,14 +629,18 @@ func (s *Server) handleOnboardingStatus(w http.ResponseWriter, r *http.Request) 
 	if s.deps != nil {
 		cfg = s.deps.Config
 	}
+	// The owner's sign-ins are read now, not taken from the last snapshot:
+	// snapshots can be minutes apart, and a sign-in must finish its step as
+	// soon as it succeeds (hivecommons/hive#29662).
+	logins := s.ownerProviderLogins()
 	s.statusMu.RLock()
-	var out *OnboardingStatus
-	if s.status != nil && s.status.Onboarding != nil {
-		out = s.status.Onboarding
-	} else {
-		out = onboardingStatusFor(s.status, cfg)
+	status := s.status
+	if status != nil {
+		live := *status
+		live.OwnerProviderLogins = logins
+		status = &live
 	}
-	mine := *out
+	mine := *onboardingStatusFor(status, cfg)
 	s.statusMu.RUnlock()
 	mine.DescriptionReminderDismissed = s.noticeDismissed(r, noticeHiveDescription)
 	w.Header().Set("Cache-Control", "no-store")

@@ -709,6 +709,13 @@
       }
     }
 
+    // A provider sign-in just succeeded: drop status frames built before it and
+    // ask for the setup steps now, not at the next status snapshot (#29662).
+    function providerSignInDone(minStatusSeq) {
+      noteStatusMutation(minStatusSeq);
+      if (window.hiveOnboardingGateActive) hiveLoadOnboardingStatus();
+    }
+
     const COPILOT_AUTH_POLL_MS = 3000;
 
     async function startCopilotLogin() {
@@ -767,6 +774,7 @@
           return;
         }
         if (data.logged_in && !data.pending) {
+          providerSignInDone(data.minStatusSeq);
           showCopilotSeatVerdict(statusEl, data.seat);
         }
       } catch (e) { /* keep polling */ }
@@ -1169,6 +1177,7 @@
         }
         if (statusEl) { statusEl.textContent = 'Authenticated!'; statusEl.style.color = 'var(--green)'; }
         showToast('Claude Code authenticated!', 'success');
+        providerSignInDone(data.minStatusSeq);
         var CLAUDE_SUCCESS_DISMISS_MS = 1500;
         setTimeout(function() {
           var overlay = document.getElementById('claude-auth-overlay');

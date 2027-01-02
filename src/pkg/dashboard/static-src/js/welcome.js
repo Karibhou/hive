@@ -271,7 +271,9 @@
         title: 'Log in once per method',
         auto: (data) => {
           if (!data || !Array.isArray(data.agents) || data.agents.length === 0) return null;
-          return data.agents.every(a => !_welcomeAgentNeedsLogin(a));
+          if (data.agents.some(_welcomeAgentNeedsLogin)) return false;
+          // A login nobody can vouch for is not a finished step (#29662).
+          return data.agents.every(a => agentLoginState(a) === 'ok') ? true : null;
         },
         body: 'Credentials are shared <strong>per method, not per agent</strong>. One copilot device-code login covers every copilot agent. Claude uses a paste-the-code flow. Gateway methods (vllm, llm-d, litellm, openrouter, watsonx) never log in. They use the endpoint and key from Settings → Model Gateways.',
         autoNote: 'Checks itself once every agent’s method is authenticated.',
@@ -456,11 +458,35 @@
       closeWelcomeDialog();
       const target = typeof agentName === 'string' ? agentName.trim() : '';
       const name = target || _welcomeFirstAgentName(a => !_welcomeConfiguredValue(_welcomeAgentBackend(a)) || !_welcomeAgentHasConcreteModel(a));
-      if (name) ocSelectAgent(name);
+      if (!name) return;
+      // The setup page hides the agent panel, so the same choice is made in
+      // the agent's settings dialog, which opens on top of it.
+      if (window.hiveOnboardingGateActive) openConfigDialog('agent', name, 'General');
+      else ocSelectAgent(name);
     }
-    /** Focus the first agent whose method still needs a login. */
+    // CLIs whose sign-in runs in a dashboard dialog (loginAgent).
+    const WELCOME_DIALOG_LOGINS = ['claude', 'copilot'];
+    /** Start a sign-in for the provider the agents use (#29662). An agent
+        without a proven login comes first, and among those one whose sign-in
+        runs in a dialog. Other CLIs sign in from their terminal; Bob and the
+        gateways use a key from Settings. */
+    function welcomeStartSignIn() {
+      const agents = _welcomeAgents(window._lastStatus).filter(a => a.enabled !== false);
+      if (!agents.length) { showToast('No agents to sign in yet. The hive may still be starting.', 'info'); return; }
+      const waiting = agents.filter(a => agentLoginState(a) !== 'ok');
+      const pool = waiting.length ? waiting : agents;
+      const agent = pool.find(a => WELCOME_DIALOG_LOGINS.includes(_welcomeAgentBackend(a))) || pool[0];
+      const backend = _welcomeAgentBackend(agent);
+      if (backend === 'bob') { openConfigDialog('governor', null, GOVERNOR_BOB_TAB); return; }
+      if (isInferenceBackendName(backend)) { openConfigDialog('governor', null, 'Model Gateways'); return; }
+      loginAgent(agent.name, backend);
+      if (!WELCOME_DIALOG_LOGINS.includes(backend)) openTerminal(agent.name);
+    }
+    /** Sign in from the setup page; from the guide, focus the first agent
+        whose method still needs a login. */
     function welcomeShowLogin() {
       closeWelcomeDialog();
+      if (window.hiveOnboardingGateActive) { welcomeStartSignIn(); return; }
       const name = _welcomeFirstAgentName(_welcomeAgentNeedsLogin);
       if (name) ocSelectAgent(name);
     }

@@ -761,9 +761,9 @@
        agent uses. The label and tooltip say so. */
     const CLAUDE_FLEET_SIGNIN_LABEL = 'Sign in Claude for all agents';
     const CLAUDE_FLEET_SIGNIN_HELP = 'Fleet-wide sign-in, not a login for this agent only: it replaces the one shared Claude login every claude agent uses, re-links agents whose link a token refresh broke, and resumes agents the login detector paused. Operator pauses are left alone.';
-    function claudeLoginButtonHtml(a, needsLogin, claudeIcon) {
+    function claudeLoginButtonHtml(a, needsLogin, claudeIcon, note) {
       if (needsLogin) {
-        return '<button class="hv-btn btn-primary btn-sm cli-login-btn claude" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="claude" data-stop="1" title="' + esc(CLAUDE_FLEET_SIGNIN_HELP) + '">' + claudeIcon + ' ' + CLAUDE_FLEET_SIGNIN_LABEL + '</button>';
+        return '<button class="hv-btn btn-primary btn-sm cli-login-btn claude" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="claude" data-stop="1" title="' + esc((note || '') + CLAUDE_FLEET_SIGNIN_HELP) + '">' + claudeIcon + ' ' + CLAUDE_FLEET_SIGNIN_LABEL + '</button>';
       }
       return '<button class="hv-btn btn-secondary btn-sm cli-login-btn logged-in" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="claude" data-stop="1" title="' + esc('Claude is signed in for all agents. Click to sign in again. ' + CLAUDE_FLEET_SIGNIN_HELP) + '">' + claudeIcon + ' ✓ logged in (all agents)</button>';
     }
@@ -792,6 +792,33 @@
       // process state.
       const down = (isDown === undefined) ? (a.state !== 'running') : isDown;
       return down && a.authKnown === true && a.authAvailable !== true;
+    }
+    /* agentLoginState is what the dashboard may SAY about an agent's login:
+       'needed', 'ok' or 'unknown'. _agentNeedsLogin answers only "show the
+       badge?", so its false also covers "nobody knows"; that must never read
+       as logged in (hivecommons/hive#29662). 'ok' needs positive evidence, by
+       the rules of the server's agentProviderSignedIn: an owner sign-in, a
+       credential the probe found, or a running agent with no login prompt. */
+    function agentLoginState(a, isDown) {
+      if (_agentNeedsLogin(a, isDown)) return 'needed';
+      if (agentProviderFleetLoggedIn(a, window._lastStatus && window._lastStatus.ownerProviderLogins)) return 'ok';
+      if (a.authKnown === true && a.authAvailable === true) return 'ok';
+      if (a.state === 'running') return 'ok';
+      return a.authKnown === true ? 'needed' : 'unknown';
+    }
+    /* The Auth control of the agent card and of the agent detail panel. */
+    function agentLoginControlHtml(a, isDown) {
+      const state = agentLoginState(a, isDown);
+      const unknown = state === 'unknown';
+      const unknownNote = 'Hive cannot tell whether this login works yet. ';
+      if (a.cli === 'claude') return claudeLoginButtonHtml(a, state !== 'ok', '<span class="cli-icon claude-icon"></span>', unknown ? unknownNote : '');
+      if (a.cli === 'copilot') {
+        const copilotIcon = '<span class="cli-icon copilot-icon"></span>';
+        if (state !== 'ok') return '<button class="hv-btn btn-primary btn-sm cli-login-btn copilot" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="' + (unknown ? unknownNote : '') + 'Authenticate GitHub Copilot CLI">' + copilotIcon + ' Login</button>';
+        return '<button class="hv-btn btn-secondary btn-sm cli-login-btn logged-in" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="Re-authenticate GitHub Copilot CLI">' + copilotIcon + ' ✓ logged in</button>';
+      }
+      const label = unknown ? 'login unknown' : state === 'needed' ? 'Login' : '✓ logged in';
+      return '<button class="hv-btn btn-secondary btn-sm cli-login-btn disabled" disabled title="' + (unknown ? unknownNote : '') + 'This backend requires manual /login in the terminal">' + label + '</button>';
     }
     /* agentProviderFleetLoggedIn mirrors the server's
        agentProviderOwnerLoggedIn (onboarding_status.go): an agent whose CLI is
@@ -1262,20 +1289,7 @@
           ${agentSpendRow(a.name)}
           <div class="agent-field"><span class="label" title="Number of times this agent has been restarted in the last 24 hours. High counts may indicate instability or rate limiting.">restarts</span><span class="value${(a.restarts || 0) > 5 ? ' restart-high' : (a.restarts || 0) > 0 ? ' restart-warn' : ''}">${a.restarts || 0}<span class="restart-label">24h</span>${(a.restarts || 0) > 0 ? `<button class="restart-reset" data-action="resetRestarts" data-agent="${esc(a.name)}" title="Reset the restart counter to zero — does not affect the agent">✕</button>` : ''}<span class="restart-spark">${restartSparkSvg(a.name)}</span></span></div>
           ${watchdogConditionsRow(a)}
-          <div class="agent-field"><span class="label" title="CLI authentication status — log in to authenticate the agent's CLI tool">auth</span><span class="value">${isDisabled ? '—' : (() => {
-            const isClaude = a.cli === 'claude';
-            const isCopilot = a.cli === 'copilot';
-            const claudeIcon = '<span class="cli-icon claude-icon"></span>';
-            const copilotIcon = '<span class="cli-icon copilot-icon"></span>';
-            if (needsLogin) {
-              if (isClaude) return claudeLoginButtonHtml(a, true, claudeIcon);
-              if (isCopilot) return '<button class="hv-btn btn-primary btn-sm cli-login-btn copilot" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="Authenticate GitHub Copilot CLI">' + copilotIcon + ' Login</button>';
-              return '<button class="hv-btn btn-secondary btn-sm cli-login-btn disabled" disabled title="This backend requires manual /login in the terminal">Login</button>';
-            }
-            if (isClaude) return claudeLoginButtonHtml(a, false, claudeIcon);
-            if (isCopilot) return '<button class="hv-btn btn-secondary btn-sm cli-login-btn logged-in" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="Re-authenticate GitHub Copilot CLI">' + copilotIcon + ' ✓ logged in</button>';
-            return '<button class="hv-btn btn-secondary btn-sm cli-login-btn disabled" disabled title="This backend requires manual /login in the terminal">✓ logged in</button>';
-          })()}</span></div>
+          <div class="agent-field"><span class="label" title="CLI authentication status — log in to authenticate the agent's CLI tool">auth</span><span class="value">${isDisabled ? '—' : agentLoginControlHtml(a, isStopped)}</span></div>
           ${summaryEl}${indEl}
           ${isDisabled ? '' : `<div class="agent-actions">
             <input type="text" class="kick-prompt" id="kick-prompt-${esc(a.name)}" placeholder="custom instruction (optional)" data-enter-action="kick" data-agent="${esc(a.name)}" title="Type a custom prompt to send to this agent instead of its default kick dialog. Press Enter to send." />

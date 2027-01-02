@@ -71,6 +71,9 @@ type copilotAuthFlow struct {
 	mu        sync.Mutex
 	polling   bool
 	lastError string
+	// minStatusSeq is the first status snapshot that reflects the last
+	// completed login; the page discards older ones (#29662).
+	minStatusSeq uint64
 
 	// cancel stops the active poll goroutine; nil when none is running.
 	cancel context.CancelFunc
@@ -104,6 +107,7 @@ func (s *Server) handleCopilotAuthStatus(w http.ResponseWriter, r *http.Request)
 	s.copilotAuthFlow.mu.Lock()
 	polling := s.copilotAuthFlow.polling
 	lastError := s.copilotAuthFlow.lastError
+	minStatusSeq := s.copilotAuthFlow.minStatusSeq
 	s.copilotAuthFlow.mu.Unlock()
 
 	loggedIn := false
@@ -117,6 +121,8 @@ func (s *Server) handleCopilotAuthStatus(w http.ResponseWriter, r *http.Request)
 		"logged_in": loggedIn,
 		"pending":   polling,
 		"error":     lastError,
+		// Zero until a device-flow login completes in this process.
+		"minStatusSeq": minStatusSeq,
 		// seat is the verdict from the last verification (#7309). logged_in
 		// means only "a token is stored" — it is NOT evidence the account can
 		// run inference, which is precisely how the #7302 failures stayed
@@ -299,6 +305,11 @@ func (s *Server) pollCopilotToken(ctx context.Context, deviceCode string, interv
 				setDone("save token: " + err.Error())
 				return
 			}
+			// Publish the sign-in now, not at the next periodic snapshot.
+			minStatusSeq := s.refreshAfterMutationSeq()
+			s.copilotAuthFlow.mu.Lock()
+			s.copilotAuthFlow.minStatusSeq = minStatusSeq
+			s.copilotAuthFlow.mu.Unlock()
 			setDone("")
 			// Verify before the dialog reports success. A saved token is not
 			// an entitlement (#7309): activation can fail server-side, or org

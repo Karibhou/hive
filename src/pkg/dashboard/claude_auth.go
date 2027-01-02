@@ -200,6 +200,10 @@ func (s *Server) handleClaudeAuthExchange(w http.ResponseWriter, r *http.Request
 	s.claudeOAuthFlow.state = ""
 	s.claudeOAuthFlow.mu.Unlock()
 
+	// Publish the sign-in now rather than at the next periodic snapshot, and
+	// let the page discard frames built before it (#29662).
+	minStatusSeq := s.refreshAfterMutationSeq()
+
 	detail := ""
 	if len(resumed) > 0 {
 		detail = auditDetail("resumed_login_paused", strings.Join(resumed, " "))
@@ -207,7 +211,7 @@ func (s *Server) handleClaudeAuthExchange(w http.ResponseWriter, r *http.Request
 	s.auditFromRequest(r, "claude_auth_complete", detail, "")
 	s.deps.Logger.Info("Claude Code authenticated via OAuth", "resumed_login_paused", resumed)
 
-	jsonResponse(w, map[string]interface{}{"status": "complete", "resumed": resumed})
+	jsonResponse(w, map[string]interface{}{"status": "complete", "resumed": resumed, "minStatusSeq": minStatusSeq})
 }
 
 // handleClaudeAuthLogout removes the Claude credentials.

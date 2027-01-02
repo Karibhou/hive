@@ -724,7 +724,8 @@ test('onboarding gate passes step.agent to welcomeShowAgentCard and welcomeShowA
     SINGLE_OPTION_BACKENDS: ['bob'],
     modelsForBackend: () => [],
     isAutoModelSentinel: (b, m) => b === 'copilot' && m === 'auto',
-    ocSelectAgent: name => selected.push(name),
+    // The setup page hides the agent panel, so the choice opens in settings.
+    openConfigDialog: (type, name) => selected.push(name),
     Date, JSON, Promise, Object, Array, String, Number, Set,
   });
   vm.runInContext(source('welcome'), welcomeCtx);

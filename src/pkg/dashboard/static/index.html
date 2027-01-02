@@ -7001,6 +7001,7 @@
       min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     .agent-tile-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 40%, transparent); }
+    .agent-tile-dot[data-status="neutral"] { background: var(--muted); box-shadow: none; }
     .agent-collapsed-tile.active .agent-tile-dot { animation: green-pulse 2.4s ease-in-out infinite; }
     .agent-collapsed-tile.stopped .agent-tile-dot, .agent-collapsed-tile.needs-login .agent-tile-dot, .agent-collapsed-tile.out-of-quota .agent-tile-dot, .repo-collapsed-tile.error .agent-tile-dot { background: var(--red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 40%, transparent); }
     .agent-collapsed-tile.starting .agent-tile-dot { background: var(--status-info); box-shadow: 0 0 0 1px color-mix(in srgb, var(--status-info) 40%, transparent); animation: oc-pulse 1.5s ease-in-out infinite; }
@@ -8548,6 +8549,7 @@ body.onboarding-gate-open #oc-sidebar,
 body.onboarding-gate-open .oc-sidebar-resize,
 body.onboarding-gate-open #oc-bottom-bar,
 body.onboarding-gate-open .oc-nav-item,
+body.onboarding-gate-open #oc-agent-detail,
 body.onboarding-gate-open #hive-dashboard-root > [data-dashboard-section] {
   display: none !important;
 }
@@ -16007,6 +16009,10 @@ function sectionSizeMigrateLegacy() {
       // (disabled, paused, held off by mode, starting, stopped); a down tile
       // already reads "stopped".
       if (!isDown && agentOutOfQuotaShown(a)) return { label: 'out of quota', status: 'error', needsLogin: false, quota: true };
+      // No login badge is not proof of a login (#29662). Neutral, never red: a
+      // paused, off or on-demand agent must not look as if it is down.
+      const login = agentLoginState(a || {}, isDown);
+      if (login !== 'ok') return { label: login === 'needed' ? 'not logged in' : 'login unknown', status: 'neutral', needsLogin: false };
       return { label: 'authenticated', status: 'ok', needsLogin: false };
     }
     function agentCollapsedTimestampDetail(ms, fallback) {
@@ -19926,21 +19932,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           <div class="oc-detail-field"><div class="label" title="Average tokens consumed per work pass (kick session). Lower is more efficient.">Avg/Pass</div><div class="value">${_tokAvg > 0 ? fmtTokens(_tokAvg) : '—'}</div></div>
           <div class="oc-detail-field"><div class="label" title="Number of separate CLI sessions this agent has had in the last 24 hours.">Sessions</div><div class="value">${_tok.sessions ?? '—'}</div></div>
           <div class="oc-detail-field"><div class="label" title="Total number of messages (prompts + responses) across all sessions in the last 24 hours.">Messages</div><div class="value">${_tok.messages ?? '—'}</div></div>
-          <div class="oc-detail-field"><div class="label" title="CLI authentication status — log in to authenticate the agent's CLI tool">Auth</div><div class="value">${(() => {
-            const isClaude = a.cli === 'claude';
-            const isCopilot = a.cli === 'copilot';
-            const _needsLogin = _agentNeedsLogin(a);
-            const claudeIcon = '<span class="cli-icon claude-icon"></span>';
-            const copilotIcon = '<span class="cli-icon copilot-icon"></span>';
-            if (_needsLogin) {
-              if (isClaude) return claudeLoginButtonHtml(a, true, claudeIcon);
-              if (isCopilot) return '<button class="hv-btn btn-primary btn-sm cli-login-btn copilot" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="Authenticate GitHub Copilot CLI">' + copilotIcon + ' Login</button>';
-              return '<button class="hv-btn btn-secondary btn-sm cli-login-btn disabled" disabled title="This backend requires manual /login in the terminal">Login</button>';
-            }
-            if (isClaude) return claudeLoginButtonHtml(a, false, claudeIcon);
-            if (isCopilot) return '<button class="hv-btn btn-secondary btn-sm cli-login-btn logged-in" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="Re-authenticate GitHub Copilot CLI">' + copilotIcon + ' ✓ logged in</button>';
-            return '<button class="hv-btn btn-secondary btn-sm cli-login-btn disabled" disabled title="This backend requires manual /login in the terminal">✓ logged in</button>';
-          })()}</div></div>
+          <div class="oc-detail-field"><div class="label" title="CLI authentication status — log in to authenticate the agent's CLI tool">Auth</div><div class="value">${agentLoginControlHtml(a)}</div></div>
         </div>
       `;
     }
@@ -50428,9 +50420,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        agent uses. The label and tooltip say so. */
     const CLAUDE_FLEET_SIGNIN_LABEL = 'Sign in Claude for all agents';
     const CLAUDE_FLEET_SIGNIN_HELP = 'Fleet-wide sign-in, not a login for this agent only: it replaces the one shared Claude login every claude agent uses, re-links agents whose link a token refresh broke, and resumes agents the login detector paused. Operator pauses are left alone.';
-    function claudeLoginButtonHtml(a, needsLogin, claudeIcon) {
+    function claudeLoginButtonHtml(a, needsLogin, claudeIcon, note) {
       if (needsLogin) {
-        return '<button class="hv-btn btn-primary btn-sm cli-login-btn claude" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="claude" data-stop="1" title="' + esc(CLAUDE_FLEET_SIGNIN_HELP) + '">' + claudeIcon + ' ' + CLAUDE_FLEET_SIGNIN_LABEL + '</button>';
+        return '<button class="hv-btn btn-primary btn-sm cli-login-btn claude" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="claude" data-stop="1" title="' + esc((note || '') + CLAUDE_FLEET_SIGNIN_HELP) + '">' + claudeIcon + ' ' + CLAUDE_FLEET_SIGNIN_LABEL + '</button>';
       }
       return '<button class="hv-btn btn-secondary btn-sm cli-login-btn logged-in" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="claude" data-stop="1" title="' + esc('Claude is signed in for all agents. Click to sign in again. ' + CLAUDE_FLEET_SIGNIN_HELP) + '">' + claudeIcon + ' ✓ logged in (all agents)</button>';
     }
@@ -50459,6 +50451,33 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // process state.
       const down = (isDown === undefined) ? (a.state !== 'running') : isDown;
       return down && a.authKnown === true && a.authAvailable !== true;
+    }
+    /* agentLoginState is what the dashboard may SAY about an agent's login:
+       'needed', 'ok' or 'unknown'. _agentNeedsLogin answers only "show the
+       badge?", so its false also covers "nobody knows"; that must never read
+       as logged in (hivecommons/hive#29662). 'ok' needs positive evidence, by
+       the rules of the server's agentProviderSignedIn: an owner sign-in, a
+       credential the probe found, or a running agent with no login prompt. */
+    function agentLoginState(a, isDown) {
+      if (_agentNeedsLogin(a, isDown)) return 'needed';
+      if (agentProviderFleetLoggedIn(a, window._lastStatus && window._lastStatus.ownerProviderLogins)) return 'ok';
+      if (a.authKnown === true && a.authAvailable === true) return 'ok';
+      if (a.state === 'running') return 'ok';
+      return a.authKnown === true ? 'needed' : 'unknown';
+    }
+    /* The Auth control of the agent card and of the agent detail panel. */
+    function agentLoginControlHtml(a, isDown) {
+      const state = agentLoginState(a, isDown);
+      const unknown = state === 'unknown';
+      const unknownNote = 'Hive cannot tell whether this login works yet. ';
+      if (a.cli === 'claude') return claudeLoginButtonHtml(a, state !== 'ok', '<span class="cli-icon claude-icon"></span>', unknown ? unknownNote : '');
+      if (a.cli === 'copilot') {
+        const copilotIcon = '<span class="cli-icon copilot-icon"></span>';
+        if (state !== 'ok') return '<button class="hv-btn btn-primary btn-sm cli-login-btn copilot" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="' + (unknown ? unknownNote : '') + 'Authenticate GitHub Copilot CLI">' + copilotIcon + ' Login</button>';
+        return '<button class="hv-btn btn-secondary btn-sm cli-login-btn logged-in" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="Re-authenticate GitHub Copilot CLI">' + copilotIcon + ' ✓ logged in</button>';
+      }
+      const label = unknown ? 'login unknown' : state === 'needed' ? 'Login' : '✓ logged in';
+      return '<button class="hv-btn btn-secondary btn-sm cli-login-btn disabled" disabled title="' + (unknown ? unknownNote : '') + 'This backend requires manual /login in the terminal">' + label + '</button>';
     }
     /* agentProviderFleetLoggedIn mirrors the server's
        agentProviderOwnerLoggedIn (onboarding_status.go): an agent whose CLI is
@@ -50929,20 +50948,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${agentSpendRow(a.name)}
           <div class="agent-field"><span class="label" title="Number of times this agent has been restarted in the last 24 hours. High counts may indicate instability or rate limiting.">restarts</span><span class="value${(a.restarts || 0) > 5 ? ' restart-high' : (a.restarts || 0) > 0 ? ' restart-warn' : ''}">${a.restarts || 0}<span class="restart-label">24h</span>${(a.restarts || 0) > 0 ? `<button class="restart-reset" data-action="resetRestarts" data-agent="${esc(a.name)}" title="Reset the restart counter to zero — does not affect the agent">✕</button>` : ''}<span class="restart-spark">${restartSparkSvg(a.name)}</span></span></div>
           ${watchdogConditionsRow(a)}
-          <div class="agent-field"><span class="label" title="CLI authentication status — log in to authenticate the agent's CLI tool">auth</span><span class="value">${isDisabled ? '—' : (() => {
-            const isClaude = a.cli === 'claude';
-            const isCopilot = a.cli === 'copilot';
-            const claudeIcon = '<span class="cli-icon claude-icon"></span>';
-            const copilotIcon = '<span class="cli-icon copilot-icon"></span>';
-            if (needsLogin) {
-              if (isClaude) return claudeLoginButtonHtml(a, true, claudeIcon);
-              if (isCopilot) return '<button class="hv-btn btn-primary btn-sm cli-login-btn copilot" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="Authenticate GitHub Copilot CLI">' + copilotIcon + ' Login</button>';
-              return '<button class="hv-btn btn-secondary btn-sm cli-login-btn disabled" disabled title="This backend requires manual /login in the terminal">Login</button>';
-            }
-            if (isClaude) return claudeLoginButtonHtml(a, false, claudeIcon);
-            if (isCopilot) return '<button class="hv-btn btn-secondary btn-sm cli-login-btn logged-in" data-action="loginAgent" data-arg0="' + esc(a.name) + '" data-arg1="copilot" data-stop="1" title="Re-authenticate GitHub Copilot CLI">' + copilotIcon + ' ✓ logged in</button>';
-            return '<button class="hv-btn btn-secondary btn-sm cli-login-btn disabled" disabled title="This backend requires manual /login in the terminal">✓ logged in</button>';
-          })()}</span></div>
+          <div class="agent-field"><span class="label" title="CLI authentication status — log in to authenticate the agent's CLI tool">auth</span><span class="value">${isDisabled ? '—' : agentLoginControlHtml(a, isStopped)}</span></div>
           ${summaryEl}${indEl}
           ${isDisabled ? '' : `<div class="agent-actions">
             <input type="text" class="kick-prompt" id="kick-prompt-${esc(a.name)}" placeholder="custom instruction (optional)" data-enter-action="kick" data-agent="${esc(a.name)}" title="Type a custom prompt to send to this agent instead of its default kick dialog. Press Enter to send." />
@@ -130245,6 +130251,13 @@ function burnAreaChart() {
       }
     }
 
+    // A provider sign-in just succeeded: drop status frames built before it and
+    // ask for the setup steps now, not at the next status snapshot (#29662).
+    function providerSignInDone(minStatusSeq) {
+      noteStatusMutation(minStatusSeq);
+      if (window.hiveOnboardingGateActive) hiveLoadOnboardingStatus();
+    }
+
     const COPILOT_AUTH_POLL_MS = 3000;
 
     async function startCopilotLogin() {
@@ -130303,6 +130316,7 @@ function burnAreaChart() {
           return;
         }
         if (data.logged_in && !data.pending) {
+          providerSignInDone(data.minStatusSeq);
           showCopilotSeatVerdict(statusEl, data.seat);
         }
       } catch (e) { /* keep polling */ }
@@ -130705,6 +130719,7 @@ function burnAreaChart() {
         }
         if (statusEl) { statusEl.textContent = 'Authenticated!'; statusEl.style.color = 'var(--green)'; }
         showToast('Claude Code authenticated!', 'success');
+        providerSignInDone(data.minStatusSeq);
         var CLAUDE_SUCCESS_DISMISS_MS = 1500;
         setTimeout(function() {
           var overlay = document.getElementById('claude-auth-overlay');
@@ -131834,7 +131849,9 @@ function burnAreaChart() {
         title: 'Log in once per method',
         auto: (data) => {
           if (!data || !Array.isArray(data.agents) || data.agents.length === 0) return null;
-          return data.agents.every(a => !_welcomeAgentNeedsLogin(a));
+          if (data.agents.some(_welcomeAgentNeedsLogin)) return false;
+          // A login nobody can vouch for is not a finished step (#29662).
+          return data.agents.every(a => agentLoginState(a) === 'ok') ? true : null;
         },
         body: 'Credentials are shared <strong>per method, not per agent</strong>. One copilot device-code login covers every copilot agent. Claude uses a paste-the-code flow. Gateway methods (vllm, llm-d, litellm, openrouter, watsonx) never log in. They use the endpoint and key from Settings → Model Gateways.',
         autoNote: 'Checks itself once every agent’s method is authenticated.',
@@ -132019,11 +132036,35 @@ function burnAreaChart() {
       closeWelcomeDialog();
       const target = typeof agentName === 'string' ? agentName.trim() : '';
       const name = target || _welcomeFirstAgentName(a => !_welcomeConfiguredValue(_welcomeAgentBackend(a)) || !_welcomeAgentHasConcreteModel(a));
-      if (name) ocSelectAgent(name);
+      if (!name) return;
+      // The setup page hides the agent panel, so the same choice is made in
+      // the agent's settings dialog, which opens on top of it.
+      if (window.hiveOnboardingGateActive) openConfigDialog('agent', name, 'General');
+      else ocSelectAgent(name);
     }
-    /** Focus the first agent whose method still needs a login. */
+    // CLIs whose sign-in runs in a dashboard dialog (loginAgent).
+    const WELCOME_DIALOG_LOGINS = ['claude', 'copilot'];
+    /** Start a sign-in for the provider the agents use (#29662). An agent
+        without a proven login comes first, and among those one whose sign-in
+        runs in a dialog. Other CLIs sign in from their terminal; Bob and the
+        gateways use a key from Settings. */
+    function welcomeStartSignIn() {
+      const agents = _welcomeAgents(window._lastStatus).filter(a => a.enabled !== false);
+      if (!agents.length) { showToast('No agents to sign in yet. The hive may still be starting.', 'info'); return; }
+      const waiting = agents.filter(a => agentLoginState(a) !== 'ok');
+      const pool = waiting.length ? waiting : agents;
+      const agent = pool.find(a => WELCOME_DIALOG_LOGINS.includes(_welcomeAgentBackend(a))) || pool[0];
+      const backend = _welcomeAgentBackend(agent);
+      if (backend === 'bob') { openConfigDialog('governor', null, GOVERNOR_BOB_TAB); return; }
+      if (isInferenceBackendName(backend)) { openConfigDialog('governor', null, 'Model Gateways'); return; }
+      loginAgent(agent.name, backend);
+      if (!WELCOME_DIALOG_LOGINS.includes(backend)) openTerminal(agent.name);
+    }
+    /** Sign in from the setup page; from the guide, focus the first agent
+        whose method still needs a login. */
     function welcomeShowLogin() {
       closeWelcomeDialog();
+      if (window.hiveOnboardingGateActive) { welcomeStartSignIn(); return; }
       const name = _welcomeFirstAgentName(_welcomeAgentNeedsLogin);
       if (name) ocSelectAgent(name);
     }

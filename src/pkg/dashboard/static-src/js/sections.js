@@ -1049,6 +1049,10 @@
       // (disabled, paused, held off by mode, starting, stopped); a down tile
       // already reads "stopped".
       if (!isDown && agentOutOfQuotaShown(a)) return { label: 'out of quota', status: 'error', needsLogin: false, quota: true };
+      // No login badge is not proof of a login (#29662). Neutral, never red: a
+      // paused, off or on-demand agent must not look as if it is down.
+      const login = agentLoginState(a || {}, isDown);
+      if (login !== 'ok') return { label: login === 'needed' ? 'not logged in' : 'login unknown', status: 'neutral', needsLogin: false };
       return { label: 'authenticated', status: 'ok', needsLogin: false };
     }
     function agentCollapsedTimestampDetail(ms, fallback) {

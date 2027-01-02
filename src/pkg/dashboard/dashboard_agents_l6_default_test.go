@@ -97,6 +97,7 @@ func TestAgentsSummaryCountsAttention(t *testing.T) {
 	html := indexHTML(t)
 	script := `
 function _agentNeedsLogin(a) { return a.needsLogin === true; }
+function agentLoginState() { return 'ok'; }
 function agentOutOfQuotaShown() { return false; }
 ` + jsFunc(t, html, "agentIsDisabled") + "\n" + jsFunc(t, html, "agentCollapsedAuthInfo") + "\n" +
 		jsFunc(t, html, "agentsNeedingAttention") + "\n" + jsFunc(t, html, "agentsAttentionBadgeHtml") + "\n" +

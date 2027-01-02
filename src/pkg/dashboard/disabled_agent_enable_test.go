@@ -85,6 +85,7 @@ var _sidebarLayout = null;
 		jsFunc(t, html, "agentsNeedingAttention") + "\n" +
 		jsFunc(t, html, "agentsSectionSummary") + `
 function _agentNeedsLogin() { return false; }
+function agentLoginState() { return 'ok'; }
 function agentOutOfQuotaShown() { return false; }
 const fixture = [
   { name: 'scanner', displayName: 'Scanner', enabled: true, sortOrder: 10, state: 'running', busy: 'idle', cli: 'copilot', model: 'gpt-5' },
