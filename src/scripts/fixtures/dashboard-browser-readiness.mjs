@@ -96,3 +96,50 @@ export async function resetDashboardFixtureOverlays({ dedicatedPreview = false, 
   }
   return state;
 }
+
+// The dashboard links its production stylesheets at absolute URLs
+// (/tokens.css), which cannot load over file://, so the harness points each
+// link at the checked-in sidecar. One call is one look at the page: it answers
+// { pending } while the navigation has not replaced the previous document yet
+// (the harness marks that document before navigating) or while the new one is
+// still parsing, and fails only once the new page is parsed without the link.
+export function swapProductionStylesheets({ dedicatedPreview = false, sheets = [] } = {}) {
+  if (!dedicatedPreview) throw new Error('Stylesheet swap requires a dedicated preview page');
+  if (window.__hiveShotsReplacedDocument === true) return { pending: 'previous document still shown' };
+  const links = sheets.map(({ name }) => document.querySelector('link[href="/' + name + '"]'));
+  const missing = sheets.filter((_, i) => !links[i]).map(({ name }) => name);
+  if (missing.length) {
+    if (document.readyState === 'loading') return { pending: 'document still parsing', missing };
+    throw new Error('Missing production stylesheet ' + missing[0]);
+  }
+  return Promise.all(sheets.map(({ name, url }, i) => new Promise((resolve, reject) => {
+    const link = links[i];
+    link.onload = () => resolve(name);
+    link.onerror = () => reject(new Error('Cannot load production stylesheet ' + name));
+    link.href = url;
+  }))).then(loaded => ({ loaded }));
+}
+
+// Runs in Node, not in the page: polls swapProductionStylesheets until the
+// freshly navigated page answers, so a slow runner waits instead of failing
+// with "Missing production stylesheet" (#29669). A page that really lacks a
+// link still fails on the first look after it is parsed.
+export async function loadProductionStylesheets(evaluate, { sheets, sleep, timeoutMs = 20000, pollMs = 100, now = Date.now } = {}) {
+  const expression = '(' + swapProductionStylesheets.toString() + ')(' + JSON.stringify({ dedicatedPreview: true, sheets }) + ')';
+  const started = now();
+  for (;;) {
+    let answer;
+    try {
+      answer = await evaluate(expression);
+    } catch (error) {
+      // The navigation can replace the document while a look is in flight.
+      if (!/context was destroyed|Cannot find context|navigated/i.test(String(error?.message))) throw error;
+      answer = { pending: 'navigation in progress' };
+    }
+    if (!answer?.pending) return answer;
+    if (now() - started >= timeoutMs) {
+      throw new Error(`Dashboard page did not finish loading within ${timeoutMs}ms (${answer.pending}); production stylesheets not checked`);
+    }
+    await sleep(pollMs);
+  }
+}

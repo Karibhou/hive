@@ -32,7 +32,7 @@
 100755 27f3bd743cc414336b41353c6cbff2a5d1b40aa1 src/scripts/contribute-funnel-canary.sh
 100755 536bd02ac12a598ba407bcbcdb8210dce5fe2751 src/scripts/crux-publish.sh
 100755 77aa88e3b50dbada8212b8633e941e733dd40095 src/scripts/crux-tag-target.sh
-100644 d7a949b577ca917d746c8a1da065636d8e0c37f9 src/scripts/dashboard-mobile-shots.mjs
+100644 f48d76da329d6000ea2e1e708a4215cefa1e6458 src/scripts/dashboard-mobile-shots.mjs
 100644 5486d4af0252d7d0a69a4707345ca9962d4b8c63 src/scripts/dashboard-refresh-scroll.mjs
 100644 bc53b2f15d339cea3683db0d9c5f02d298352bd6 src/scripts/dashboard-render-evidence.mjs
 100755 7d0aeb63abac49bf1781a434ed6192d9cd708fd2 src/scripts/dashboard-tooltip-smoke.mjs
@@ -40,7 +40,7 @@
 100755 507a6350be94778863c32031d06a2379784842c1 src/scripts/extract-release-notes.sh
 100755 50c1c0e3143cb2b5857e31dd357acd4082a5bafa src/scripts/feedback-gate.sh
 100644 21cb901557269b7e2f6c0064ca0f57c441ee405a src/scripts/fixtures/dashboard-activity-density.mjs
-100644 8a246e2092d72de47860d30f8a40910d14dd51c6 src/scripts/fixtures/dashboard-browser-readiness.mjs
+100644 f518344423dd076c2feda7a35718fe5533aa6138 src/scripts/fixtures/dashboard-browser-readiness.mjs
 100644 da7e4f517ac1078d75c9d9baa3016caacb90b897 src/scripts/fixtures/dashboard-labels-dialog.mjs
 100644 67e389b52d67922515b92e59da15c63b6a555aff src/scripts/fixtures/dashboard-one-section.mjs
 100644 23b749da1b6112d002978a36824caf3e3e50c656 src/scripts/fixtures/dashboard-preparation-rail.mjs

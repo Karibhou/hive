@@ -52,7 +52,7 @@ import { labelsDialogProbe } from './fixtures/dashboard-labels-dialog.mjs';
 import { oneSectionProbe } from './fixtures/dashboard-one-section.mjs';
 import { topbarChipOverlapFixture } from './fixtures/dashboard-topbar-chips.mjs';
 import { refreshScrollCheck, refreshScrollFailures } from './dashboard-refresh-scroll.mjs';
-import { waitForDashboardPaint, waitForDashboardAuth, resetDashboardFixtureOverlays } from './fixtures/dashboard-browser-readiness.mjs';
+import { waitForDashboardPaint, waitForDashboardAuth, resetDashboardFixtureOverlays, loadProductionStylesheets } from './fixtures/dashboard-browser-readiness.mjs';
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_BIN,
@@ -533,19 +533,20 @@ async function main() {
     })()`;
 
     const loadDashboard = async () => {
+      // Mark the document being left, so the stylesheet check below cannot
+      // mistake it (its links already point at the sidecars) for the new page.
+      await evaluate('window.__hiveShotsReplacedDocument = true; true');
       await send('Page.navigate', { url: `file://${process.cwd()}/src/pkg/dashboard/static/index.html` });
       await sleep(PAGE_SETTLE_MS);
       // Absolute production URLs cannot load from file://. Use the same
       // checked-in sidecars rather than silently testing without tokens.
-      await evaluate(`Promise.all(${JSON.stringify(['tokens.css', 'components.css'].map(name => ({
-        name, url: `file://${process.cwd()}/src/pkg/dashboard/static/${name}`,
-      })))}.map(({name, url}) => new Promise((resolve, reject) => {
-        const link = document.querySelector('link[href="/' + name + '"]');
-        if (!link) return reject(new Error('Missing production stylesheet ' + name));
-        link.onload = () => resolve(true);
-        link.onerror = () => reject(new Error('Cannot load production stylesheet ' + name));
-        link.href = url;
-      })))`);
+      // A slow runner may not have the new page yet: wait for it (#29669).
+      await loadProductionStylesheets(evaluate, {
+        sleep,
+        sheets: ['tokens.css', 'components.css'].map(name => ({
+          name, url: `file://${process.cwd()}/src/pkg/dashboard/static/${name}`,
+        })),
+      });
       await evaluate('(' + waitForDashboardAuth.toString() + ')({ dedicatedPreview: true })');
     };
 

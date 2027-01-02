@@ -1,0 +1,1 @@
+- The optional `mobile-shots` job no longer fails with "Missing production stylesheet tokens.css" on unrelated pull requests when a slow runner has not finished loading the dashboard; it waits for the new page and still fails when the page really lacks the stylesheet link ([#29669](https://github.com/hivecommons/hive/issues/29669)).
