@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2027-01-02 (v6.555.0)
+
+### Added
+
+- Conformance scenarios for who is offered an item, for every shipped workflow (#29621)
+
 ## 2027-01-02 (v6.554.0)
 
 ### Added
