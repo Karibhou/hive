@@ -1043,12 +1043,22 @@ func cardIssueVerdictBand(row cardIssueRow, v cardVerdict, in cardInputs) Overvi
 		// The integration-orchestration gate's refusal carries no
 		// convergence reason (withheldFromAdmissionDecision).
 		return cardBand(cardBandWaitingOnItem, "verdict:integration_orchestration", "Integration orchestration holds it until another item finishes.")
-	case withheldReasonDisabledRepo, withheldReasonContributorFilter:
+	case withheldReasonDisabledRepo, withheldReasonContributorFilter, filterMissingForgejoCredential:
+		// These keep an item from contributors only: the hive's own lane may
+		// still work it.
 		lane := row.issue.Lane
 		if lane == "" {
 			lane = classify.KeywordLane(row.issue)
 		}
-		if in.laneCanOpenPR != nil && in.laneCanOpenPR(lane, row.repoFull) {
+		laneCanOpen := in.laneCanOpenPR != nil && in.laneCanOpenPR(lane, row.repoFull)
+		if r == filterMissingForgejoCredential {
+			const why = "Contributors cannot take it: this hive has no Forgejo contributor credential for its repository (forgejo.integration in the settings)"
+			if laneCanOpen {
+				return cardBand(cardBandQueued, code, why+". The hive's own agents can still work on it.")
+			}
+			return cardBand(cardBandNotWork, code, why+", and the hive's agent for its lane cannot open a PR for it right now.")
+		}
+		if laneCanOpen {
 			return cardBand(cardBandQueued, code, "The contributor queue leaves it out, but its routed lane can open a PR for it.")
 		}
 		if r == withheldReasonContributorFilter {

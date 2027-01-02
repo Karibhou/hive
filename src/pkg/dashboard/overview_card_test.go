@@ -453,6 +453,44 @@ func TestDecideIssueCardDisabledRepoFollowsTheRoutedLane(t *testing.T) {
 	}
 }
 
+// TestDecideIssueCardMissingForgejoCredential: a Forgejo issue contributors
+// cannot take for want of a credential is the hive's own work when its routed
+// lane can open a PR, and never "No rule matched" (hivecommons/hive#29668).
+// A reason the card really does not know still is.
+func TestDecideIssueCardMissingForgejoCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		canOpen      bool
+		band, group  string
+	}{
+		{"lane can open PRs", filterMissingForgejoCredential, true, cardBandQueued, cardGroupActionable},
+		{"no lane can open PRs", filterMissingForgejoCredential, false, cardBandNotWork, cardGroupOutside},
+		{"unknown reason", "no_such_reason", true, cardBandUnexplained, cardGroupYourTurn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := cardTestInputs(cardTestStash(1, AdmissionWithheldItem{Reason: tc.reason}))
+			in.laneCanOpenPR = func(lane, repo string) bool {
+				return tc.canOpen && lane == "scanner" && repo == cardTestRepo
+			}
+			issue := cardIssue(1)
+			issue.Lane = "scanner"
+			got := decideIssueCard(cardIssueRow{repoFull: cardTestRepo, issue: issue}, in)
+			if got.Key != tc.band || got.Group != tc.group {
+				t.Fatalf("band %q group %q, want %q %q", got.Key, got.Group, tc.band, tc.group)
+			}
+			if tc.reason != filterMissingForgejoCredential {
+				return
+			}
+			if got.ReasonCode != "verdict:"+filterMissingForgejoCredential {
+				t.Errorf("reason code = %q", got.ReasonCode)
+			}
+			if !strings.Contains(got.Reason, "Contributors cannot take it") || !strings.Contains(got.Reason, "forgejo.integration") {
+				t.Errorf("reason = %q, want it to say why contributors cannot take it", got.Reason)
+			}
+		})
+	}
+}
+
 func cardPR(n int, author string, labels ...string) github.PullRequest {
 	return github.PullRequest{Repo: cardTestRepo, Number: n, Author: author, Labels: labels, CreatedAt: cardTestNow.Add(-72 * time.Hour), UpdatedAt: cardTestNow.Add(-2 * time.Hour)}
 }

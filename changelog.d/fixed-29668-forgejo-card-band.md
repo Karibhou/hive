@@ -1,0 +1,1 @@
+- The Overview card no longer lists the issues of a Forgejo repository without a contributor credential (`forgejo.integration`) under No rule matched (hive bug): they show as Queued for agents while the hive's own agents can work on them, Not work otherwise, and the row says why contributors cannot take them ([#29668](https://github.com/hivecommons/hive/issues/29668)).
