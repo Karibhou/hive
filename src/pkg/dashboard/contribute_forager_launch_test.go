@@ -125,6 +125,34 @@ func TestContributeForagerLaunchLinkNamesOnlyTheHive(t *testing.T) {
 	}
 }
 
+// All three addresses on the page follow the X-Forwarded-Host the Node proxy
+// sets from the gateway's Host: with a port they carry it, without one they
+// do not (#29685).
+func TestContributeAddressesFollowForwardedHostPort(t *testing.T) {
+	s := newFullServer(t)
+	s.deps.Config.Dashboard.ForagerLaunch = true
+	for forwarded, link := range map[string]string{
+		"bluefin-1:3001": "forager://hive/http%3A%2F%2Fbluefin-1%3A3001",
+		"bluefin-1":      "forager://hive/http%3A%2F%2Fbluefin-1",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/contribute", nil)
+		req.Host = "127.0.0.1:3002"
+		req.Header.Set("X-Forwarded-Host", forwarded)
+		rec := httptest.NewRecorder()
+		s.handleContributeLanding(rec, req)
+		page := rec.Body.String()
+		for _, want := range []string{
+			`href="` + link + `"`,
+			"export HIVE_HUB=ws://" + forwarded + "/contribute\n",
+			`var hubURL="ws://` + forwarded + `/contribute"`,
+		} {
+			if !strings.Contains(page, want) {
+				t.Errorf("page forwarded as %q is missing %q", forwarded, want)
+			}
+		}
+	}
+}
+
 // A hostile Host header cannot break out of the link: the host is filtered as
 // it is for HIVE_HUB, and the link escapes whatever is left.
 func TestContributeForagerLaunchHostileHost(t *testing.T) {

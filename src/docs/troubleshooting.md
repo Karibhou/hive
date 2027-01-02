@@ -1090,6 +1090,17 @@ The dashboard config lives under `dashboard:`. `dashboard.auth_token` protects n
 
 If API calls fail, check whether the request is going through the gateway on port `3001` or directly to Hive on `3002`, then inspect the response and Hive logs. Dashboard handlers return concrete messages such as `X-Hive-Role header required`, `insufficient access`, `owner access required`, and `only the owner can back up this hive` for role/header failures.
 
+### The contributor page's addresses are missing the port
+
+On a self-hosted hive opened on a port of its own, such as `http://my-computer:3001`, the contributor page's `HIVE_HUB` command and **Launch in browser** link must carry that port.
+If they read `ws://my-computer/contribute`, the nginx gateway is running a config from before [#29685](https://github.com/hivecommons/hive/issues/29685).
+The gateway reads `nginx.conf` from the host, so upgrading the Hive image, from the dashboard or with auto-update, does not replace it.
+
+- **Podman Quadlet:** from an up-to-date checkout run `bin/hive-podman-update.sh reconcile` to see which files are behind, then `bin/hive-podman-update.sh reconcile apply` (add `--rootful` for a system install). It copies the current `nginx.conf` and restarts the gateway. It also refreshes the other repo-owned files; see [The image is not the whole deployment](podman-quadlet-update-rollback.md#the-image-is-not-the-whole-deployment-6078).
+- **Docker Compose:** update the checkout, then run `docker compose up -d --force-recreate gateway` in `src/`.
+
+Reload the contributor page afterwards. Until then, add the port to `HIVE_HUB` by hand.
+
 ## The dashboard's default skin is broken or unreadable
 
 When the hive-wide default skin (`dashboard.skin`) renders badly or cannot be read, an owner can reset it from a terminal without editing config by hand:
