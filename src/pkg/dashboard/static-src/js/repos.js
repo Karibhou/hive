@@ -849,6 +849,18 @@
     let _repoHoldLayoutSig = null;
     let _repoHoldShiftAt = 0;
     const _repoHoldInFlight = {};
+    // Why the last Release of an item did not take its hold off, by the item's
+    // flight key. The inbox row shows it, so a toast that was missed does not
+    // leave the click looking ignored; the next try or the clock drops it.
+    const REPO_HOLD_NOTE_MS = 10 * 60 * 1000;
+    const _repoHoldReleaseNotes = {};
+    function repoHoldFlightKey(repoFull, type, number) {
+      return String(repoFull).toLowerCase() + '/' + type + '#' + Number(number);
+    }
+    function repoHoldReleaseNote(repoFull, type, number) {
+      const note = _repoHoldReleaseNotes[repoHoldFlightKey(repoFull, type, number)];
+      return note && Date.now() - note.at < REPO_HOLD_NOTE_MS ? note.text : '';
+    }
     // Pure: the order and membership of every card's hold-toggle rows.
     function repoHoldLayoutSignature(repos) {
       const nums = list => (list || []).map(x => Number(x && x.number) || 0).join(',');
@@ -871,9 +883,13 @@
       const wantHeld = !!held;
       // The busy mark lives on a button the optimistic repaint replaces, so
       // the item itself carries the in-flight guard.
-      const flightKey = String(repoFull).toLowerCase() + '/' + type + '#' + number;
+      const flightKey = repoHoldFlightKey(repoFull, type, number);
       if (_repoHoldInFlight[flightKey]) return;
+      const noteUnreleased = text => { _repoHoldReleaseNotes[flightKey] = { text, at: Date.now() }; };
+      delete _repoHoldReleaseNotes[flightKey];
       if (!wantHeld && repoHoldReleaseTooSoon(Date.now())) {
+        noteUnreleased('the list moved just as you clicked; click again');
+        repaintReposForWidth();
         showToast('The list moved just as you clicked, so ' + repoFull + '#' + number + ' is still held. Click Release again to release it.', 'info');
         return;
       }
@@ -890,10 +906,19 @@
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
         if (data.minStatusSeq != null) _statusSeqFloor = Math.max(_statusSeqFloor || 0, Number(data.minStatusSeq) || 0);
-        showToast((wantHeld ? 'Held ' : 'Released ') + repoFull + '#' + number, 'success');
+        // A 200 that took no label off is not a release: say what the hive
+        // answered (no hold label here, or the hold is on the covering PR).
+        const result = data.result || {};
+        if (!wantHeld && result.action && result.action !== 'released') {
+          const why = [result.outcome, result.next].filter(Boolean).join(' ') || 'no hold label was removed';
+          noteUnreleased(why);
+          showToast(repoFull + '#' + number + ' not released: ' + why, 'info');
+        } else showToast((wantHeld ? 'Held ' : 'Released ') + repoFull + '#' + number, 'success');
         fetch('/api/status').then(r => r.json()).then(render).catch(() => {});
       } catch (e) {
+        if (!wantHeld) noteUnreleased(e && e.message ? e.message : 'network error');
         if (moved) moveRepoItemHold(repoFull, number, type, !wantHeld, canonicalHiveHoldLabel());
+        else repaintReposForWidth();
         showToast('Hold toggle failed: ' + (e && e.message ? e.message : 'network error'), 'error');
         if (btn) { btn.dataset.busy = ''; btn.textContent = prevText || (wantHeld ? '⏸ Hold' : '▶ Release'); }
       } finally {

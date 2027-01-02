@@ -155,6 +155,40 @@ console.log('ok');
 `)
 }
 
+// A Release whose request fails, or whose answer took no label off, leaves the
+// reason for the inbox row to show; it is never reported as released
+// (hivecommons/hive#29646).
+func TestRepoHoldReleaseThatRemovedNothingSaysWhy(t *testing.T) {
+	runRepoHoldShiftGuardScript(t, "hold-release-why", `
+let answer = null;
+function fetch(url, opts) {
+  if (!opts) return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+  posts.push({ url, body: JSON.parse(opts.body) });
+  return Promise.resolve({ ok: answer.status === 200, status: answer.status, json: () => Promise.resolve(answer.data) });
+}
+`, `
+(async () => {
+  const fails = [];
+  const repo = window._lastStatus.repos[0];
+  repo.heldPrs = [{ number: 31, labels: ['ready-for-review'], head_sha: 'abc' }];
+  const release = async a => { answer = a; toasts.length = 0; clock += 10 * REPO_HOLD_SHIFT_GUARD_MS; await toggleRepoItemHold('o/r', 31, 'pr', false, null); };
+  await release({ status: 409, data: { error: 'pull request head changed' } });
+  if (posts[0].body.head !== 'abc' || posts[0].body.held !== false) fails.push('request: ' + JSON.stringify(posts));
+  if (repoHoldReleaseNote('o/r', 'pr', 31) !== 'pull request head changed') fails.push('a refused release left no reason: ' + repoHoldReleaseNote('o/r', 'pr', 31));
+  if (!repo.heldPrs.some(p => p.number === 31)) fails.push('a refused release left the held group');
+  await release({ status: 200, data: { ok: true, removed: [], result: { action: 'no-effect', outcome: 'Nothing to release on #31.', next: 'Release the hold on PR #32.' } } });
+  if (toasts.some(t => t.includes('Released'))) fails.push('a release that removed nothing read as released: ' + JSON.stringify(toasts));
+  if (repoHoldReleaseNote('o/r', 'pr', 31) !== 'Nothing to release on #31. Release the hold on PR #32.') fails.push('no reason kept: ' + repoHoldReleaseNote('o/r', 'pr', 31));
+  repo.heldPrs = repo.openPrs.splice(0);
+  await release({ status: 200, data: { ok: true, removed: ['ready-for-review'], result: { action: 'released' } } });
+  if (!toasts.includes('success:Released o/r#31')) fails.push('a real release was not confirmed: ' + JSON.stringify(toasts));
+  if (repoHoldReleaseNote('o/r', 'pr', 31) !== '') fails.push('the old reason outlived the release');
+  if (fails.length) { console.log(fails.join('\n')); process.exit(1); }
+  console.log('ok');
+})().catch(e => { console.log(e && e.stack || e); process.exit(1); });
+`)
+}
+
 // renderRepos is what notes each layout; without the call the guard never
 // sees the status render that re-sorts the card.
 func TestRenderReposNotesHoldLayout(t *testing.T) {

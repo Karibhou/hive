@@ -3666,6 +3666,8 @@
     .cp-chip.cp-unblocks { border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); }
     .cp-chip.soft { border-style: dashed; color: var(--muted); font-weight: 400; }
     .cp-action { display: inline-block; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-size: var(--fs-2xs); font-weight: 700; white-space: nowrap; }
+    button.cp-action { border: 0; font-family: inherit; cursor: pointer; }
+    button.cp-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .cp-dependents { margin: var(--sp-0) var(--sp-0) var(--sp-1) var(--sp-4); }
     .cp-dependents > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-xs); }
     .yt-inbox-btn { flex: 0 0 auto; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--bg); color: var(--muted); padding: var(--sp-1) var(--sp-3); font-size: var(--fs-xs); }
@@ -55684,6 +55686,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     let _repoHoldLayoutSig = null;
     let _repoHoldShiftAt = 0;
     const _repoHoldInFlight = {};
+    // Why the last Release of an item did not take its hold off, by the item's
+    // flight key. The inbox row shows it, so a toast that was missed does not
+    // leave the click looking ignored; the next try or the clock drops it.
+    const REPO_HOLD_NOTE_MS = 10 * 60 * 1000;
+    const _repoHoldReleaseNotes = {};
+    function repoHoldFlightKey(repoFull, type, number) {
+      return String(repoFull).toLowerCase() + '/' + type + '#' + Number(number);
+    }
+    function repoHoldReleaseNote(repoFull, type, number) {
+      const note = _repoHoldReleaseNotes[repoHoldFlightKey(repoFull, type, number)];
+      return note && Date.now() - note.at < REPO_HOLD_NOTE_MS ? note.text : '';
+    }
     // Pure: the order and membership of every card's hold-toggle rows.
     function repoHoldLayoutSignature(repos) {
       const nums = list => (list || []).map(x => Number(x && x.number) || 0).join(',');
@@ -55706,9 +55720,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const wantHeld = !!held;
       // The busy mark lives on a button the optimistic repaint replaces, so
       // the item itself carries the in-flight guard.
-      const flightKey = String(repoFull).toLowerCase() + '/' + type + '#' + number;
+      const flightKey = repoHoldFlightKey(repoFull, type, number);
       if (_repoHoldInFlight[flightKey]) return;
+      const noteUnreleased = text => { _repoHoldReleaseNotes[flightKey] = { text, at: Date.now() }; };
+      delete _repoHoldReleaseNotes[flightKey];
       if (!wantHeld && repoHoldReleaseTooSoon(Date.now())) {
+        noteUnreleased('the list moved just as you clicked; click again');
+        repaintReposForWidth();
         showToast('The list moved just as you clicked, so ' + repoFull + '#' + number + ' is still held. Click Release again to release it.', 'info');
         return;
       }
@@ -55725,10 +55743,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
         if (data.minStatusSeq != null) _statusSeqFloor = Math.max(_statusSeqFloor || 0, Number(data.minStatusSeq) || 0);
-        showToast((wantHeld ? 'Held ' : 'Released ') + repoFull + '#' + number, 'success');
+        // A 200 that took no label off is not a release: say what the hive
+        // answered (no hold label here, or the hold is on the covering PR).
+        const result = data.result || {};
+        if (!wantHeld && result.action && result.action !== 'released') {
+          const why = [result.outcome, result.next].filter(Boolean).join(' ') || 'no hold label was removed';
+          noteUnreleased(why);
+          showToast(repoFull + '#' + number + ' not released: ' + why, 'info');
+        } else showToast((wantHeld ? 'Held ' : 'Released ') + repoFull + '#' + number, 'success');
         fetch('/api/status').then(r => r.json()).then(render).catch(() => {});
       } catch (e) {
+        if (!wantHeld) noteUnreleased(e && e.message ? e.message : 'network error');
         if (moved) moveRepoItemHold(repoFull, number, type, !wantHeld, canonicalHiveHoldLabel());
+        else repaintReposForWidth();
         showToast('Hold toggle failed: ' + (e && e.message ? e.message : 'network error'), 'error');
         if (btn) { btn.dataset.busy = ''; btn.textContent = prevText || (wantHeld ? '⏸ Hold' : '▶ Release'); }
       } finally {
@@ -59071,8 +59098,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return out.join('');
     }
 
-    function cpActionHTML(row) {
+    // `item` is the inbox entry the row belongs to. There "release hold" on a
+    // held row is the Release button itself: as a plain pill it looked like
+    // one and did nothing, and the Options menu offers Release hold only for a
+    // hold the level gate is the sole source of.
+    function cpActionHTML(row, item) {
       const text = cpActionText(row);
+      if (text && row.action === 'release-hold' && item && item.held && repoHoldPermissionKnown(item.repo)) {
+        return `<button type="button" class="cp-action" data-action="toggleRepoItemHold" data-arg0="${esc(item.repo)}" data-arg1="${Number(row.number)}" data-arg2="${esc(item.kind)}" data-arg3="false" data-arg-types="s,j,s,j,t" data-ux-tier="beginner" data-stop="1" data-prevent="1" title="Removes the hold label(s) so the hive may act on this item again" aria-label="${esc('Release hold #' + Number(row.number))}">${esc(text)}</button>`;
+      }
       return text ? `<span class="cp-action" title="${esc('Next action: ' + text)}">${esc(text)}</span>` : '';
     }
 
@@ -59184,7 +59218,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const base = (window._githubBaseUrl || 'https://github.com').replace(/\/$/, '');
       const url = item.row.url || (base + '/' + item.repo + '/' + (item.kind === 'pr' ? 'pull' : 'issues') + '/' + item.row.number);
       const verdict = yourTurnReviewerVerdict(item);
-      return `<div class="yt-inbox-row"><span class="yt-inbox-repo">${esc(item.repo)}</span><a class="yt-inbox-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(item.row.title || '')}"><span class="pill-num">#${Number(item.row.number)}</span> <span class="pill-title">${esc(item.row.title || '')}</span></a><span class="yt-verb">${esc(own.verb)}</span><span class="yt-inbox-reason-cell"><span class="yt-reason">${esc(own.reason)}</span>${cpChipsHTML(item.row)}</span><span class="yt-inbox-end">${verdict}${cpActionHTML(item.row)}${yourTurnButtonHTML(item.repo, item.kind, item.row, 'inbox')}</span></div>`;
+      const unreleased = repoHoldReleaseNote(item.repo, item.kind, item.row.number);
+      const note = unreleased ? ` <span class="yt-reason" role="status">Not released: ${esc(unreleased)}</span>` : '';
+      return `<div class="yt-inbox-row"><span class="yt-inbox-repo">${esc(item.repo)}</span><a class="yt-inbox-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(item.row.title || '')}"><span class="pill-num">#${Number(item.row.number)}</span> <span class="pill-title">${esc(item.row.title || '')}</span></a><span class="yt-verb">${esc(own.verb)}</span><span class="yt-inbox-reason-cell"><span class="yt-reason">${esc(own.reason)}</span>${note}${cpChipsHTML(item.row)}</span><span class="yt-inbox-end">${verdict}${cpActionHTML(item.row, item)}${yourTurnButtonHTML(item.repo, item.kind, item.row, 'inbox')}</span></div>`;
     }
 
     // Empty-state text. When the shown rows are empty but items still wait on

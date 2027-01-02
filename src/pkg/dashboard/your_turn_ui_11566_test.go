@@ -166,7 +166,7 @@ var yourTurnPageConsts = []string{
 	"REPO_ORDER_KEY", "REPO_PILL_FILTER_KEY_PREFIX", "REPO_LEGEND_COLLAPSED_KEY_PREFIX", "OVERVIEW_ISSUE_BAND_ORDER",
 	"YOUR_TURN_GLYPH", "YOUR_TURN_VERB_ORDER", "YOUR_TURN_COLLAPSE_MIN_LEVEL", "YOUR_TURN_EXPANDED_KEY_PREFIX",
 	"OVERVIEW_REPOS_KEY", "repoHoldPermissionCache", "REPO_HEALTH_TTL_MS", "repoHealthCache",
-	"REPO_OPEN_PRS_MODES", "REPO_OPEN_PRS_RANK",
+	"REPO_OPEN_PRS_MODES", "REPO_OPEN_PRS_RANK", "REPO_HOLD_NOTE_MS", "_repoHoldReleaseNotes",
 }
 
 // yourTurnPageScript assembles a node script that holds the page's own
@@ -671,6 +671,38 @@ localStorage.setItem('hive-repos-pill-filter:h', JSON.stringify({ mode: 'any', k
 renderRepos(window._lastStatus.repos);
 assert.equal(numbersIn(els['repos-inbox'].innerHTML).length, total);
 `, "renderRepos")
+	runYourTurnNode(t, script)
+}
+
+// A held row that names "release hold" as its next action carries the control
+// that does it, also when the hold's source is unknown and the Options menu
+// offers no Release hold (hivecommons/hive#29646).
+func TestYourTurnInboxReleaseHoldIsAButton29646(t *testing.T) {
+	repos := []FrontendRepo{{Name: "r", Full: "o/r", HeldPrs: []any{
+		FrontendPR{PullRequest: github.PullRequest{Repo: "o/r", Number: 5, Title: "held, source unknown", Author: "alice", Labels: []string{github.DefaultReadyForReviewLabel}, HoldSources: []string{github.HoldSourceUnknown}, HeadSHA: "abc", CreatedAt: ago11566(time.Hour), UpdatedAt: ago11566(time.Hour)}},
+	}}}
+	status := yourTurnStatus11566(t, 6, nil, repos)
+	script := yourTurnPageScript(t, map[string]bool{"renderOverviewCharts": true, "refreshSectionCardShell": true, "ensureRepoHoldPermission": true, "renderRepoLegend": true},
+		`
+function renderOverviewCharts() {} function refreshSectionCardShell() {} function ensureRepoHoldPermission() {} function renderRepoLegend() {}
+window._lastStatus = `+yourTurnJSON(t, status)+`;
+const pr = window._lastStatus.repos[0].heldPrs[0];
+// The server's helper that stamps the critical path is tested in Go; the page reads this field.
+pr.action = 'release-hold';
+const strip = () => { renderRepos(window._lastStatus.repos); return els['repos-inbox'].innerHTML; };
+assert.equal(pr.ownership.reason_code, 'hold_source_unknown');
+assert.ok(!yourTurnMenuModel(yourTurnMenuContext('o/r', 'pr', 5)).entries.some(e => e.id === 'release_hold'), 'the menu does not offer it');
+const button = /<button type="button" class="cp-action" data-action="toggleRepoItemHold" data-arg0="o\/r" data-arg1="5" data-arg2="pr" data-arg3="false" data-arg-types="s,j,s,j,t"[^>]*>release hold<\/button>/;
+assert.match(strip(), button);
+assert.doesNotMatch(strip(), /Not released/);
+// The reason a release did not happen stands on the row.
+_repoHoldReleaseNotes[repoHoldFlightKey('o/r', 'pr', 5)] = { text: 'head <changed>', at: Date.now() };
+assert.match(strip(), /Not released: head &lt;changed&gt;</);
+// Without the hold permission it stays a plain statement.
+window._hiveRole = 'read-write';
+assert.doesNotMatch(strip(), button);
+assert.match(strip(), /<span class="cp-action"[^>]*>release hold<\/span>/);
+`, "renderRepos", "yourTurnMenuContext", "yourTurnMenuModel")
 	runYourTurnNode(t, script)
 }
 

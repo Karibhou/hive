@@ -349,6 +349,8 @@
     .cp-chip.cp-unblocks { border-color: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent); }
     .cp-chip.soft { border-style: dashed; color: var(--muted); font-weight: 400; }
     .cp-action { display: inline-block; padding: 0 var(--sp-2); border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-size: var(--fs-2xs); font-weight: 700; white-space: nowrap; }
+    button.cp-action { border: 0; font-family: inherit; cursor: pointer; }
+    button.cp-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .cp-dependents { margin: var(--sp-0) var(--sp-0) var(--sp-1) var(--sp-4); }
     .cp-dependents > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-xs); }
     .yt-inbox-btn { flex: 0 0 auto; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--bg); color: var(--muted); padding: var(--sp-1) var(--sp-3); font-size: var(--fs-xs); }

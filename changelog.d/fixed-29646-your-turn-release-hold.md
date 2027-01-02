@@ -1,0 +1,1 @@
+- "release hold" on a held row of the Your turn panel is now the button that releases the hold; it was a label that looked like a button, so a click on it did nothing. When a release does not go through, or the hive found no hold label to remove, the row says "Not released" with the reason instead of reporting success ([#29646](https://github.com/hivecommons/hive/issues/29646)).

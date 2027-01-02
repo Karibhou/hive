@@ -438,8 +438,15 @@
       return out.join('');
     }
 
-    function cpActionHTML(row) {
+    // `item` is the inbox entry the row belongs to. There "release hold" on a
+    // held row is the Release button itself: as a plain pill it looked like
+    // one and did nothing, and the Options menu offers Release hold only for a
+    // hold the level gate is the sole source of.
+    function cpActionHTML(row, item) {
       const text = cpActionText(row);
+      if (text && row.action === 'release-hold' && item && item.held && repoHoldPermissionKnown(item.repo)) {
+        return `<button type="button" class="cp-action" data-action="toggleRepoItemHold" data-arg0="${esc(item.repo)}" data-arg1="${Number(row.number)}" data-arg2="${esc(item.kind)}" data-arg3="false" data-arg-types="s,j,s,j,t" data-ux-tier="beginner" data-stop="1" data-prevent="1" title="Removes the hold label(s) so the hive may act on this item again" aria-label="${esc('Release hold #' + Number(row.number))}">${esc(text)}</button>`;
+      }
       return text ? `<span class="cp-action" title="${esc('Next action: ' + text)}">${esc(text)}</span>` : '';
     }
 
@@ -551,7 +558,9 @@
       const base = (window._githubBaseUrl || 'https://github.com').replace(/\/$/, '');
       const url = item.row.url || (base + '/' + item.repo + '/' + (item.kind === 'pr' ? 'pull' : 'issues') + '/' + item.row.number);
       const verdict = yourTurnReviewerVerdict(item);
-      return `<div class="yt-inbox-row"><span class="yt-inbox-repo">${esc(item.repo)}</span><a class="yt-inbox-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(item.row.title || '')}"><span class="pill-num">#${Number(item.row.number)}</span> <span class="pill-title">${esc(item.row.title || '')}</span></a><span class="yt-verb">${esc(own.verb)}</span><span class="yt-inbox-reason-cell"><span class="yt-reason">${esc(own.reason)}</span>${cpChipsHTML(item.row)}</span><span class="yt-inbox-end">${verdict}${cpActionHTML(item.row)}${yourTurnButtonHTML(item.repo, item.kind, item.row, 'inbox')}</span></div>`;
+      const unreleased = repoHoldReleaseNote(item.repo, item.kind, item.row.number);
+      const note = unreleased ? ` <span class="yt-reason" role="status">Not released: ${esc(unreleased)}</span>` : '';
+      return `<div class="yt-inbox-row"><span class="yt-inbox-repo">${esc(item.repo)}</span><a class="yt-inbox-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(item.row.title || '')}"><span class="pill-num">#${Number(item.row.number)}</span> <span class="pill-title">${esc(item.row.title || '')}</span></a><span class="yt-verb">${esc(own.verb)}</span><span class="yt-inbox-reason-cell"><span class="yt-reason">${esc(own.reason)}</span>${note}${cpChipsHTML(item.row)}</span><span class="yt-inbox-end">${verdict}${cpActionHTML(item.row, item)}${yourTurnButtonHTML(item.repo, item.kind, item.row, 'inbox')}</span></div>`;
     }
 
     // Empty-state text. When the shown rows are empty but items still wait on
