@@ -755,7 +755,6 @@ without a class. Review submissions and review requests are always counted as
 | `github.(*Client).retractFiledForHelpReleaseNote` | `status` | correction after a filed-for-help release whose marker removal failed |
 | `github.(*Client).PostTransientRetestComment` | `status` | the one `/retest` for a transient-triaged head whose every red is external CI (#24307) |
 | `github.(*Client).priorArtGateClose` | `status` |  |
-| `github.(*Client).reconcileBlockedTargets` | `status` |  |
 | `github.(*Client).recheckHeldArtifacts` | `status` | the one note that lifts the hive's own hold once the waited-on file lands, so the release needs no person ([#29179](https://github.com/hivecommons/hive/issues/29179)) |
 | `github.(*Client).recheckHeldWaits` | `status` | the one note that lifts the hive's own hold once a recorded wait's recheck date passed, handing the item to whoever takes it next ([#29179](https://github.com/hivecommons/hive/issues/29179)) |
 | `github.(*Client).recordReviewEvidenceMerge` | `status` |  |
@@ -846,8 +845,6 @@ without a class. Review submissions and review requests are always counted as
 | `main.githubClaimHooksOn` | `protocol_command` |  |
 | `github.(*Client).postBlockedOnMarkerComment` | `protocol_command` | carries the machine-consumed pull-request blocked-on marker; shared by a relay's blocked-on-PR verdict and a PR's `Depends-on:` placement |
 | `github.(*Client).markBlockedPRSuccessor` | `protocol_command` | moves a PR's `Depends-on:` hold to the open pull request that replaced a target closed without merging; carries the blocked-on marker and the `hive:depends-on-successor` link the sweep reads back |
-| `github.blockedSuccessorRetargetIssue` | `protocol_command` | moves an issue's block to the open issue that replaced its closed blocker (a duplicate closure or a trusted "Superseded by", "Replaced by" or "Closing in favour of"); carries the issue-form blocked-on marker |
-| `github.retargetBlockedOnAll` | `protocol_command` | moves one or more of an issue's several blockers to their open replacements; carries the blocked-on marker of every blocker still open, so the newest marker-bearing comment names all of them |
 | `github.(*Client).handleOnePRRequest` | `security_event` |  |
 | `github.(*Client).markReporterTrustAwaiting` | `security_event` |  |
 | `github.(*Client).reconcileReporterTrustSignal` | `security_event` |  |
@@ -929,7 +926,7 @@ issue gets the same card, written through the same single status writer
   `writeback.ErrSuppressed` before anything is written (no comment, no tag
   on the card), so the action is not reported as announced and the next
   pass retries once the policy admits it.
-- **Not folded:** the blocked sweep's re-target note (`<!-- hive:blocked-on … -->`)
+- **Not folded:** a note that carries a blocked-on marker (`<!-- hive:blocked-on … -->`)
   stays a comment, because the sweep reads the *newest* blocked-on marker
   by comment order and a section in an older card would not be newest.
 

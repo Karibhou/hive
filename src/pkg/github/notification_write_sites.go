@@ -93,7 +93,6 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).retractFiledForHelpReleaseNote":         {Class: NotificationClassStatus},
 	"github.(*Client).PostTransientRetestComment":             {Class: NotificationClassStatus},
 	"github.(*Client).priorArtGateClose":                      {Class: NotificationClassStatus},
-	"github.(*Client).reconcileBlockedTargets":                {Class: NotificationClassStatus},
 	"github.(*Client).recheckHeldArtifacts":                   {Class: NotificationClassStatus},
 	"github.(*Client).recheckHeldWaits":                       {Class: NotificationClassStatus},
 	"github.(*Client).recordReviewEvidenceMerge":              {Class: NotificationClassStatus},
@@ -179,8 +178,6 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"main.githubClaimHooksOn":                            {Class: NotificationClassProtocolCommand},
 	"github.(*Client).postBlockedOnMarkerComment":        {Class: NotificationClassProtocolCommand},
 	"github.(*Client).markBlockedPRSuccessor":            {Class: NotificationClassProtocolCommand},
-	"github.blockedSuccessorRetargetIssue":               {Class: NotificationClassProtocolCommand},
-	"github.retargetBlockedOnAll":                        {Class: NotificationClassProtocolCommand},
 
 	// security_event: trust and integrity signals.
 	"github.(*Client).handleOnePRRequest":           {Class: NotificationClassSecurityEvent},

@@ -9,13 +9,14 @@ package github
 //     when #A closed unmerged, although a maintainer had re-done #A as #B, so
 //     the PR could merge before its real prerequisite;
 //   - an issue blocked on another issue (`<!-- hive:blocked-on issue=… -->`,
-//     reconcileBlockedOnIssue) was unblocked when that issue was closed as a
+//     blockedOnRefState) was unblocked when that issue was closed as a
 //     duplicate of, or replaced by, a new one.
 //
-// Both now look for a successor first and, when it is still open, move the
-// hold to it. An issue blocked on a PR already did this
-// (pullRequestSupersededBy in issue_blocked.go); that path is untouched and
-// shares only ParseSupersededBy with this file.
+// Both now look for a successor first. While it is open it holds the item: the
+// PR sweep records it in a marker comment, and an issue's blocker is followed
+// on every read, with nothing written (hivecommons/hive#29179). An issue
+// blocked on a PR already did this (pullRequestSupersededBy in
+// issue_blocked.go); that path shares only ParseSupersededBy with this file.
 //
 // Who may declare a successor. The older path accepts a "Superseded by #N"
 // line from any commenter. Holding a pull request's merge, or an issue's
@@ -56,7 +57,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -64,7 +64,6 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
-	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // blockedSuccessorMaxHops bounds one successor lookup: the answer is at most
@@ -466,16 +465,6 @@ func (c *Client) markBlockedPRSuccessor(ctx context.Context, repo string, pr *gh
 	c.logger.Info("blocked PR sweep: Depends-on target was replaced; PR now held on its successor", "repo", repo, "pr", number, "target", l.replaces.ref(), "successor", l.successor.ref())
 }
 
-// blockedSuccessorIssue is the open issue a closed blocker issue led to.
-type blockedSuccessorIssue struct {
-	repo   string
-	number int
-	// duplicate: GitHub's duplicate closure of the blocker named it directly.
-	duplicate bool
-}
-
-func (s blockedSuccessorIssue) ref() string { return s.repo + "#" + strconv.Itoa(s.number) }
-
 // blockedSuccessorDuplicateOfQuery reads the canonical issue of a duplicate
 // closure by the duplicate's node id, so it also answers for an issue that
 // was transferred to another repository.
@@ -543,8 +532,8 @@ func blockedSuccessorIssueRef(issue *gh.Issue, repo string, number int) (string,
 // App can read, when it loops, or when it leads back to t itself; the caller
 // then unblocks as it always did. An error means a read failed for a reason
 // that may pass and the caller keeps the block within the grace.
-func (c *Client) blockedIssueSuccessorOf(ctx context.Context, t blockedIssueTarget, repo string, number int) (blockedSuccessorIssue, bool, error) {
-	none := blockedSuccessorIssue{}
+func (c *Client) blockedIssueSuccessorOf(ctx context.Context, t blockedIssueTarget, repo string, number int) (blockedOnRef, bool, error) {
+	none := blockedOnRef{}
 	norm := func(r string) string {
 		owner, name := c.splitRepo(r)
 		return owner + "/" + name
@@ -565,7 +554,7 @@ func (c *Client) blockedIssueSuccessorOf(ctx context.Context, t blockedIssueTarg
 		if cur.IsPullRequest() {
 			return none, false, nil
 		}
-		nextRepo, nextNumber, duplicate, ok, err := c.blockedIssueDeclaredSuccessor(ctx, curRepo, curNumber, cur)
+		nextRepo, nextNumber, ok, err := c.blockedIssueDeclaredSuccessor(ctx, curRepo, curNumber, cur)
 		if err != nil {
 			return none, false, err
 		}
@@ -595,7 +584,7 @@ func (c *Client) blockedIssueSuccessorOf(ctx context.Context, t blockedIssueTarg
 			if blockedOnSeenKey(nextRepo, nextNumber) == selfKey {
 				return none, false, nil
 			}
-			return blockedSuccessorIssue{repo: nextRepo, number: nextNumber, duplicate: duplicate && hop == 0}, true, nil
+			return blockedOnRef{repo: nextRepo, number: nextNumber, issue: true}, true, nil
 		}
 		seen[blockedOnSeenKey(nextRepo, nextNumber)] = true
 		cur, curRepo, curNumber = next, nextRepo, nextNumber
@@ -623,136 +612,27 @@ func (c *Client) blockedSuccessorReadIssue(ctx context.Context, repo string, num
 // repo#number: the canonical issue when GitHub closed it as a duplicate
 // (which may be in another repository), else the issue a trusted
 // "Superseded by #N" names in the same repository.
-func (c *Client) blockedIssueDeclaredSuccessor(ctx context.Context, repo string, number int, issue *gh.Issue) (succRepo string, succNumber int, duplicate, ok bool, err error) {
+func (c *Client) blockedIssueDeclaredSuccessor(ctx context.Context, repo string, number int, issue *gh.Issue) (succRepo string, succNumber int, ok bool, err error) {
 	if strings.EqualFold(strings.TrimSpace(issue.GetStateReason()), "duplicate") {
 		dupRepo, dupNumber, found, dupErr := c.blockedSuccessorDuplicateOf(ctx, issue.GetNodeID())
 		if dupErr != nil {
-			return "", 0, false, false, fmt.Errorf("reading what %s#%d duplicates: %w", repo, number, dupErr)
+			return "", 0, false, fmt.Errorf("reading what %s#%d duplicates: %w", repo, number, dupErr)
 		}
 		if found {
-			return dupRepo, dupNumber, true, true, nil
+			return dupRepo, dupNumber, true, nil
 		}
 	}
 	n, found, declErr := c.blockedSuccessorDeclared(ctx, repo, number, issue.GetBody(), safeGetLogin(issue.GetUser()))
 	if declErr != nil {
-		return "", 0, false, false, fmt.Errorf("reading what replaced %s#%d: %w", repo, number, declErr)
+		return "", 0, false, fmt.Errorf("reading what replaced %s#%d: %w", repo, number, declErr)
 	}
 	if !found {
-		return "", 0, false, false, nil
+		return "", 0, false, nil
 	}
-	return repo, n, false, true, nil
+	return repo, n, true, nil
 }
 
 // blockedOnIssueMarker renders the issue form of the blocked-on marker.
 func blockedOnIssueMarker(repo string, issue int) string {
 	return "<!-- hive:blocked-on issue=" + strings.TrimSpace(repo) + "#" + strconv.Itoa(issue) + " -->"
-}
-
-// blockedSuccessorIssueRetargetNote is the standalone comment that moves an
-// issue's block from the closed blocker (ref, "owner/repo#N") to succ. Like
-// the PR re-target it stays a comment of its own: the sweep reads the newest
-// blocked-on marker by comment order.
-func blockedSuccessorIssueRetargetNote(succ blockedSuccessorIssue, ref string) string {
-	how := "was replaced by"
-	if succ.duplicate {
-		how = "is a duplicate of"
-	}
-	return blockedOnIssueMarker(succ.repo, succ.number) + "\n" +
-		fmt.Sprintf("Re-targeted: blocker %s %s %s, which is still open.", ref, how, succ.ref())
-}
-
-// blockedSuccessorRetargetIssue runs when the issue t waits on (repo#number)
-// is closed. It reports true when the block must stay for this pass: the
-// blocker was replaced by an open issue and the block now names it (or
-// already did, or the note could not be written yet), or a read failed for
-// a reason that may pass and the grace has not run out. It reports false
-// when the caller should unblock exactly as before: no successor, one that
-// is closed or unreadable, a read GitHub definitely refuses, a read that
-// kept failing past the grace, or a write-back policy that does not let the
-// hive comment on this issue.
-//
-// scanned says the caller read t's comments this pass. When it did not (the
-// per-pass comment budget ran out), the body may still name a blocker an
-// earlier pass already moved off, so the comments are read here before
-// anything is posted, as the PR re-target does.
-func blockedSuccessorRetargetIssue(ctx context.Context, c *Client, t blockedIssueTarget, repo string, number int, scanned bool, res *BlockedIssueResult, logger *slog.Logger) bool {
-	ref := repo + "#" + strconv.Itoa(number)
-	key := blockedSuccessorLookupKey(t.repo, t.number, ref)
-	// failed settles one failed read of this step: true keeps the block for
-	// the pass, false releases it as before (a refusal, or the grace ran out).
-	failed := func(err error, what string) bool {
-		if blockedSuccessorRefused(err) {
-			blockedSuccessorLookupSettled(key)
-			return false
-		}
-		giveUp, news := blockedSuccessorLookupFailed(key)
-		if !giveUp {
-			res.Errors++
-			logger.Warn("blocked sweep: "+what+" failed; block kept", "repo", t.repo, "issue", t.number, "blocker", ref, "error", err)
-			return true
-		}
-		if news {
-			logger.Warn("blocked sweep: successor lookup for a closed blocker kept failing for "+blockedSuccessorLookupGrace.String()+"; releasing as before", "repo", t.repo, "issue", t.number, "blocker", ref, "error", err)
-		}
-		return false
-	}
-	succ, ok, err := c.blockedIssueSuccessorOf(ctx, t, repo, number)
-	if err != nil {
-		return failed(err, "successor lookup for a closed blocker")
-	}
-	if !ok {
-		blockedSuccessorLookupSettled(key)
-		return false
-	}
-	if !scanned {
-		scan, scanErr := c.blockedSweepComments(ctx, t.repo, t.number, t.recheckAfter)
-		if scanErr != nil {
-			return failed(scanErr, "comment lookup before re-target")
-		}
-		if scan.ok && (!scan.issue || !strings.EqualFold(scan.prRepo, repo) || scan.pr != number) {
-			blockedSuccessorLookupSettled(key)
-			stripBlockedHelpWanted(ctx, c, t, res, logger)
-			return true
-		}
-	}
-	item, err := c.WritebackItemForNumber(ctx, t.repo, t.number)
-	if err != nil {
-		return failed(err, "item lookup before re-target")
-	}
-	blockedSuccessorLookupSettled(key)
-	note := blockedSuccessorIssueRetargetNote(succ, ref)
-	gateRepo := c.blockedRepairRepo(t.repo)
-	if d := c.WritebackAllowed(gateRepo, item, writeback.KindGateComment, note); !d.Allowed {
-		if !writeback.IsContentReason(d.Reason) {
-			// The policy does not let the hive comment here (a pause, the
-			// repo mode, the level, the opt-in label). Without the note
-			// nothing would say what the issue now waits on, so it is
-			// unblocked as it always was. That ends the block, so this is
-			// logged once.
-			logger.Info("blocked sweep: write-back policy does not allow a re-target note; unblocking as before", "repo", t.repo, "issue", t.number, "blocker", ref, "successor", succ.ref(), "reason", d.Reason, "detail", d.Detail)
-			return false
-		}
-		// The policy allows the note; the gate only declined this instance
-		// (burst, duplicate, hourly cap). Keep the block and ask again on a
-		// later pass, logging the hold once per issue and reason.
-		level := slog.LevelDebug
-		if c.WritebackGate().NoteHeld(gateRepo, t.number, writeback.KindGateComment, d.Reason) {
-			level = slog.LevelInfo
-		}
-		logger.Log(ctx, level, "blocked sweep: re-target on a successor held by writeback gate; block kept", "repo", t.repo, "issue", t.number, "blocker", ref, "successor", succ.ref(), "reason", d.Reason, "detail", d.Detail)
-		stripBlockedHelpWanted(ctx, c, t, res, logger)
-		return true
-	}
-	c.WritebackGate().ForgetHeld(gateRepo, t.number, writeback.KindGateComment)
-	// The note carries the issue form of the blocked-on marker. The next
-	// pass reads the newest marker as the live blocker, finds the open
-	// successor there and never comes back here, so it is posted once.
-	if err := c.CreateIssueCommentBudgeted(ctx, t.repo, t.number, note); err != nil { // writeback:gated
-		logger.Warn("blocked sweep: re-target note not posted; block kept", "repo", t.repo, "issue", t.number, "blocker", ref, "successor", succ.ref(), "error", err)
-		return true
-	}
-	stripBlockedHelpWanted(ctx, c, t, res, logger)
-	res.Retargeted++
-	logger.Info("blocked sweep: issue re-targeted on its closed blocker's successor", "repo", t.repo, "issue", t.number, "old_blocker", ref, "new_blocker", succ.ref())
-	return true
 }

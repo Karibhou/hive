@@ -178,10 +178,9 @@ func TestUnblockNotesAdmissionAware(t *testing.T) {
 		t.Fatalf("admission sentence = %q", adm)
 	}
 	for name, note := range map[string]string{
-		"review-backlog lift":      reviewBacklogLiftNote("o/website", 986, adm),
-		"review-backlog retriage":  reviewBacklogRetriageNote("o/website", 986, adm),
-		"blocked sweep settled":    blockedPRSettledNote("o/website#986", adm),
-		"blocked sweep superseded": blockedSupersededSettledNote("o/website", 990, 986, adm),
+		"review-backlog lift":     reviewBacklogLiftNote("o/website", 986, adm),
+		"review-backlog retriage": reviewBacklogRetriageNote("o/website", 986, adm),
+		"blocked sweep settled":   blockedPRSettledNote("o/website#986", adm),
 	} {
 		if !strings.Contains(note, "Unblocked — waiting for a maintainer to admit it") || strings.Contains(note, "actionable") || strings.Contains(note, "re-triag") {
 			t.Errorf("%s note for an un-admitted issue = %q", name, note)
@@ -191,8 +190,7 @@ func TestUnblockNotesAdmissionAware(t *testing.T) {
 		}
 	}
 	for name, note := range map[string]string{
-		"review-backlog lift":      reviewBacklogLiftNote("o/website", 986, ""),
-		"blocked sweep superseded": blockedSupersededSettledNote("o/website", 990, 986, ""),
+		"review-backlog lift": reviewBacklogLiftNote("o/website", 986, ""),
 	} {
 		if !strings.Contains(note, "actionable") {
 			t.Errorf("%s note for an admitted issue lost its wording: %q", name, note)

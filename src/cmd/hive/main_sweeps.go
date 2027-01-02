@@ -1885,8 +1885,8 @@ func runBlockedIssuesSweepIfDue(ctx context.Context, ghClient *github.Client, cf
 	res, err := ghClient.SweepBlockedIssues(ctx, github.BlockedSweepOptions{Repos: repos})
 	if err != nil {
 		logger.Warn("blocked issues reconciliation sweep failed", "error", err)
-	} else if res.Unblocked+res.Retargeted+res.Stripped+res.OwnerSteps+res.Held+res.Errors > 0 {
-		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "help_wanted_stripped", res.Stripped, "owner_steps_taken", res.OwnerSteps, "held", res.Held, "errors", res.Errors)
+	} else if res.Unblocked+res.Stripped+res.OwnerSteps+res.Held+res.Errors > 0 {
+		logger.Info("blocked issues reconciliation sweep complete", "items", res.Items, "unblocked", res.Unblocked, "help_wanted_stripped", res.Stripped, "owner_steps_taken", res.OwnerSteps, "held", res.Held, "errors", res.Errors)
 	}
 	// The same sweep holds PRs on the open pull requests their Depends-on
 	// lines name, and optionally waits for builds after they land.
@@ -2596,8 +2596,8 @@ func applyDuplicatePRGuard(
 	if rb := github.ReconcileReviewBacklogBlocks(blockedCtx, ghClient, logger); rb.Lifted+rb.Retriaged+rb.Errors > 0 {
 		logger.Info("review backlog blocks reconciled", "checked", rb.Checked, "lifted", rb.Lifted, "retriaged", rb.Retriaged, "errors", rb.Errors)
 	}
-	if br := github.ReconcileBlockedIssues(blockedCtx, ghClient, ghSweepView, logger); br.Unblocked+br.Retargeted+br.Stripped+br.SoakTriaged+br.Errors > 0 {
-		logger.Info("blocked issues reconciled", "items", br.Items, "unblocked", br.Unblocked, "retargeted", br.Retargeted, "help_wanted_stripped", br.Stripped, "soak_triaged", br.SoakTriaged, "errors", br.Errors)
+	if br := github.ReconcileBlockedIssues(blockedCtx, ghClient, ghSweepView, logger); br.Unblocked+br.Stripped+br.SoakTriaged+br.Errors > 0 {
+		logger.Info("blocked issues reconciled", "items", br.Items, "unblocked", br.Unblocked, "help_wanted_stripped", br.Stripped, "soak_triaged", br.SoakTriaged, "errors", br.Errors)
 	}
 	blockedCancel()
 	// hivecommons/hive#23568: a released Spek RFC (approved-direction on a

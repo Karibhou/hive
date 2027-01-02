@@ -925,7 +925,7 @@ func buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceH
 			// projectbluefin/utah#10, #855: a blocked label with no marker
 			// was lifted as a defect and the issue re-verified nine times.
 			// The marker lets the blocked sweep hold it until the named
-			// issue closes (issue_blocked.go reconcileBlockedOnIssue).
+			// issue closes (issue_blocked.go settleNamedBlockers).
 			"When you print blocked and what it waits on is a GitHub issue, put "+
 			"'<!-- hive:blocked-on issue=<owner>/<repo>#<number> -->' on the first "+
 			"line of that comment (for an open PR, 'pr=' instead of 'issue='), so "+

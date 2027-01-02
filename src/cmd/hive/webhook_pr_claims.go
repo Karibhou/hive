@@ -116,7 +116,7 @@ func (b *boot) liftBlockedForDelivery(d github.PRClaimDelivery) {
 		res := client.ReconcileBlockedOn(ctx, d.Repo, d.Number)
 		if res.Items+res.Errors > 0 && b.logger != nil {
 			b.logger.Info("blocked issues reconciled on a pull request's close", "repo", d.Repo, "pr", d.Number, "state", d.State,
-				"items", res.Items, "unblocked", res.Unblocked, "retargeted", res.Retargeted, "errors", res.Errors)
+				"items", res.Items, "unblocked", res.Unblocked, "errors", res.Errors)
 		}
 	}()
 }

@@ -21,8 +21,8 @@ package github
 // contributor's blocked verdict on another repository's work); the sweep
 // lifts that label once the issue closes. An issue's own parent or child
 // holds nothing, and the sweep lifts the stale label on its next pass.
-// A blocker issue closed as a duplicate of, or replaced by, an issue that is
-// still open moves the block to that issue instead (blocked_successor.go).
+// A blocker closed as a duplicate of, or replaced by, an item that is still
+// open holds the issue as that item (blockedOnRefState, blocked_successor.go).
 //
 // A blocked issue with no tracked PR may instead carry a deadline,
 // `<!-- hive:recheck-after <RFC3339> -->` (hivecommons/hive#13310): the
@@ -64,7 +64,6 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/gfi"
-	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // BlockedLabel is the workflow label that parks an issue on an unmerged PR
@@ -474,7 +473,6 @@ type BlockedIssueResult struct {
 	Stripped  int
 	// SoakTriaged counts ops-tracking issues that got soak evidence.
 	SoakTriaged int
-	Retargeted  int
 	// OwnerSteps counts owner-action blocks the hive lifted by taking the
 	// step itself (takeBlockedOwnerStep, hivecommons/hive#27719).
 	OwnerSteps int
@@ -514,8 +512,8 @@ type blockedIssueTarget struct {
 // deadline) so the next enumeration re-triages it; an ops-tracking row on the
 // hive's own project gets soak evidence instead (runRecheckSoak) and keeps
 // `blocked`, other ops-tracking rows are left alone. A row whose marker names
-// an issue (issue=) instead loses `blocked` once that issue closes and keeps
-// it while it is open (reconcileBlockedOnIssue). A marker-less block is
+// an issue (issue=) is settled by the same reader (settleNamedBlockers). A
+// marker-less block is
 // lifted only once the GitHub "blocked by" links it waited on have closed
 // (liftBlockedNativeClosed); otherwise it names nothing the hive can check,
 // blocks nothing (blockedNow offers the issue), and the sweep neither lifts
@@ -555,8 +553,8 @@ type BlockedSweepOptions struct {
 }
 
 // SweepBlockedIssues lists open issues with the `blocked` label across repos
-// and reconciles their blocker status (unblocking settled blockers, re-targeting
-// on supersede, stripping help wanted on open blockers, keeping
+// and reconciles their blocker status (unblocking settled blockers, stripping
+// help wanted on open blockers, keeping
 // `hive/waiting-on-pr` in step with the wait).
 func (c *Client) SweepBlockedIssues(ctx context.Context, opts BlockedSweepOptions) (BlockedIssueResult, error) {
 	if c == nil || c.client == nil {
@@ -803,118 +801,10 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		if !fromComment && blockedOnRefsInclude(t.blockers, blockedOnRef{repo: prRepo, number: prNumber, issue: onIssue}) {
 			blockers = t.blockers
 		}
-		if len(blockers) > 1 {
-			reconcileBlockedOnAll(ctx, c, t, blockers, scanned, &res, logger)
-			continue
+		if len(blockers) == 0 {
+			blockers = []blockedOnRef{{repo: prRepo, number: prNumber, issue: onIssue}}
 		}
-		if onIssue {
-			reconcileBlockedOnIssue(ctx, c, t, prRepo, prNumber, scanned, &res, logger)
-			continue
-		}
-		settled, merged, err := c.pullRequestSettledDetails(ctx, prRepo, prNumber)
-		if err != nil {
-			if c.blockedPRMarkerNamesIssue(ctx, t, prRepo, prNumber, err, logger) || githubStatusError(err, http.StatusNotFound) {
-				reconcileBlockedOnIssue(ctx, c, t, prRepo, prNumber, scanned, &res, logger)
-				continue
-			}
-			res.Errors++
-			logger.Warn("blocked sweep: tracked PR lookup failed", "repo", t.repo, "issue", t.number, "pr", prRepo+"#"+strconv.Itoa(prNumber), "error", err)
-			verdicts[i] = waitUnknown
-			continue
-		}
-		if settled {
-			// Only a closed-unmerged blocker can be superseded: a merged
-			// blocker landed, so its issue is unblocked, never re-targeted.
-			supersededBy, isSuperseded := 0, false
-			if !merged {
-				supersededBy, isSuperseded = c.pullRequestSupersededBy(ctx, prRepo, prNumber)
-			}
-			if isSuperseded && supersededBy > 0 && supersededBy != prNumber {
-				ySettled, _, yErr := c.pullRequestSettledDetails(ctx, prRepo, supersededBy)
-				if yErr != nil {
-					res.Errors++
-					logger.Warn("blocked sweep: superseding PR lookup failed", "repo", t.repo, "issue", t.number, "pr", prRepo+"#"+strconv.Itoa(supersededBy), "error", yErr)
-					verdicts[i] = waitUnknown
-					continue
-				}
-				if ySettled {
-					c.noteBlockersClosed(ctx, t.repo, t.number, blockedOnRef{repo: prRepo, number: supersededBy})
-					if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
-						res.Errors++
-						logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
-						continue
-					}
-					note := blockedSupersededSettledNote(prRepo, supersededBy, prNumber, c.unblockAdmission(t.labels))
-					c.postUnblockedNote(ctx, t.repo, t.number, note, logger)
-					verdicts[i] = waitNo
-					res.Unblocked++
-					logger.Info("blocked sweep: issue unblocked", "repo", t.repo, "issue", t.number, "pr", prRepo+"#"+strconv.Itoa(supersededBy), "superseded", prNumber)
-					continue
-				}
-				// Superseding PR is still open: re-target relation to Y. The
-				// re-target lives in a comment while the body still names X,
-				// so a pass whose comment budget ran out before this issue
-				// re-detects the supersede from the body every cycle; read
-				// the comments now and skip when the newest marker already
-				// moved off X.
-				if !scanned {
-					scan, scanErr := c.blockedSweepComments(ctx, t.repo, t.number, t.recheckAfter)
-					if scanErr != nil {
-						res.Errors++
-						logger.Warn("blocked sweep: comment lookup before re-target failed", "repo", t.repo, "issue", t.number, "error", scanErr)
-						continue
-					}
-					if scan.ok && (scan.issue || scan.prRepo != prRepo || scan.pr != prNumber) {
-						stripBlockedHelpWanted(ctx, c, t, &res, logger)
-						continue
-					}
-				}
-				// Stays a standalone comment even under the attention pilot:
-				// blockedSweepComments finds the current blocker from the
-				// newest comment carrying the marker, and a status-card
-				// section keeps the card's original position and would
-				// hide this marker from that ordering.
-				note := fmt.Sprintf("%s\nRe-targeted: blocker #%d was superseded by #%d.", BlockedOnMarker(prRepo, supersededBy), prNumber, supersededBy)
-				if err := c.CreateIssueCommentBudgeted(ctx, t.repo, t.number, note); err != nil {
-					logger.Warn("blocked sweep: re-target note not posted", "repo", t.repo, "issue", t.number, "error", err)
-					// The marker still names the closed PR; the next pass
-					// retries the re-target, so the label waits for it.
-					verdicts[i] = waitUnknown
-				} else if !owner && !artifact {
-					verdicts[i] = waitYes
-				}
-				stripBlockedHelpWanted(ctx, c, t, &res, logger)
-				res.Retargeted++
-				logger.Info("blocked sweep: issue re-targeted on supersede", "repo", t.repo, "issue", t.number, "old_pr", prNumber, "new_pr", supersededBy)
-				continue
-			}
-
-			c.noteBlockersClosed(ctx, t.repo, t.number, blockedOnRef{repo: prRepo, number: prNumber})
-			if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
-				res.Errors++
-				logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
-				continue
-			}
-			note := blockedPRSettledNote(prRepo+"#"+strconv.Itoa(prNumber), c.unblockAdmission(t.labels))
-			c.postUnblockedNote(ctx, t.repo, t.number, note, logger)
-			verdicts[i] = waitNo
-			res.Unblocked++
-			logger.Info("blocked sweep: issue unblocked", "repo", t.repo, "issue", t.number, "pr", prRepo+"#"+strconv.Itoa(prNumber))
-			continue
-		}
-		// An owner step, an awaited artifact or an outside event beside the
-		// PR still asks a person for something, or nobody at all
-		// (selfClearingWaitMarker agrees).
-		if scanned && !owner && !artifact && !outside {
-			// A body marker's blocker is recorded here too: the comment
-			// scan read the comments and found no marker overriding the
-			// body's, and the merge gate reads the record
-			// (BlockedOnSeenReason) — without it, a marker the sweep took
-			// only from the body left the PR it names held for the issue.
-			noteBlockedOnSeen(t.repo, t.number, prRepo, prNumber)
-			verdicts[i] = waitYes
-		}
-		stripBlockedHelpWanted(ctx, c, t, &res, logger)
+		verdicts[i] = c.settleNamedBlockers(ctx, t, blockers, scanned, &res, logger)
 	}
 	c.syncWaitingOnPRLabels(ctx, targets, verdicts, logger)
 	return res
@@ -977,23 +867,13 @@ func forgetBlockedOnSeen(repo string, number int) {
 	delete(blockedOnSeen.m, blockedOnSeenKey(repo, number))
 }
 
-// blockedPRSettledNote is the note posted when the PR a blocked issue
+// blockedPRSettledNote is the note posted when the one item a blocked issue
 // waited on (pr, "owner/repo#N") has merged or closed.
 func blockedPRSettledNote(pr, admission string) string {
 	if admission != "" {
 		return blockedUnblockedMarker + "\nUnblocked: " + pr + " is no longer open. Unblocked — waiting for a maintainer to admit it: " + admission
 	}
 	return blockedUnblockedMarker + "\nUnblocked: " + pr + " is no longer open; re-triaging."
-}
-
-// blockedSupersededSettledNote is the note posted when the PR that superseded
-// an issue's blocker is no longer open either.
-func blockedSupersededSettledNote(prRepo string, supersededBy, prNumber int, admission string) string {
-	lead := blockedUnblockedMarker + fmt.Sprintf("\nUnblocked: %s#%d (superseding #%d) is no longer open.", prRepo, supersededBy, prNumber)
-	if admission != "" {
-		return lead + " Unblocked — waiting for a maintainer to admit it: " + admission
-	}
-	return lead + " This issue is actionable again."
 }
 
 // unblockAdmission is "" when project.issue_filter admits an issue with
@@ -1117,233 +997,131 @@ func parseBlockedOnReason(reason string) (repo string, number int, issue bool, o
 	return repo, n, issue, true
 }
 
-// reconcileBlockedOnIssue settles a block whose marker names an issue
-// (`<!-- hive:blocked-on issue=owner/repo#N -->`): once that issue is closed
-// the label comes off with one unblocked note. A missing issue or the issue's
-// own parent or child also holds nothing. An unrelated open issue keeps the
-// label, and a lookup error leaves it for the next pass.
+// settleNamedBlockers settles a block whose marker names the items it waits on,
+// pull requests and issues alike. Each is read with blockedOnRefState, the
+// reader the live answer (blockedNow) uses, so the label and the answer cannot
+// disagree: the block stays while one of them holds the issue, also when that
+// one was replaced by an item still open, and nothing is written to say so.
+// Once none of them holds, `blocked` comes off with one note naming them all.
+// A lookup error is counted and keeps the block for the pass.
 //
-// A closed blocker is first followed to its successor
-// (blockedSuccessorRetargetIssue): closed as a duplicate of an open issue,
-// or replaced by one a trusted "Superseded by #N" names, it leaves the block
-// on with one re-target comment naming the open issue. scanned says t's
-// comments were read this pass (see there).
-func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarget, repo string, number int, scanned bool, res *BlockedIssueResult, logger *slog.Logger) {
-	ref := repo + "#" + strconv.Itoa(number)
-	owner, name := c.splitRepo(repo)
-	closedAt, closed, err := c.IssueClosedAt(ctx, owner, name, number)
-	if err != nil {
-		res.Errors++
-		logger.Warn("blocked sweep: tracked issue lookup failed", "repo", t.repo, "issue", t.number, "blocker", ref, "error", err)
-		return
-	}
-	why := " is closed. This issue is actionable again."
-	if !closed {
-		nothing, err := c.blocksNothing(ctx, t, blockedOnRef{repo: repo, number: number, issue: true})
-		if err != nil {
-			res.Errors++
-			logger.Warn("blocked sweep: tracked issue lookup failed", "repo", t.repo, "issue", t.number, "blocker", ref, "error", err)
-			return
-		}
-		if !nothing {
-			stripBlockedHelpWanted(ctx, c, t, res, logger)
-			return
-		}
-		why = " does not exist, or is this issue's own parent or child, so it cannot hold it back. This issue is actionable again."
-	} else if blockedSuccessorRetargetIssue(ctx, c, t, repo, number, scanned, res, logger) {
-		return
-	}
-	c.noteBlockerClosedAt(t.repo, t.number, closedAt)
-	if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
-		res.Errors++
-		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
-		return
-	}
-	blockedSuccessorLookupSettled(blockedSuccessorLookupKey(t.repo, t.number, ref))
-	c.postUnblockedNote(ctx, t.repo, t.number, blockedUnblockedMarker+"\nUnblocked: "+ref+why, logger)
-	res.Unblocked++
-	logger.Info("blocked sweep: issue unblocked", "repo", t.repo, "issue", t.number, "blocker", ref)
-}
-
-// reconcileBlockedOnAll settles a block whose markers name several blockers,
-// PRs and issues alike. projectbluefin/testsuite#1023 named two issues in one
-// comment; the sweep read only the first and lifted `blocked` ("actionable
-// again") the moment it closed, while the second was still open. The block
-// now lifts, with one note naming every blocker, only once all of them are
-// settled: a PR merged or closed, an issue closed. A closed blocker replaced
-// by one still open (a superseding PR, an issue's duplicate or successor)
-// holds as that replacement, and the pass that finds it posts one comment
-// carrying the marker of every blocker still open, so the newest
-// marker-bearing comment keeps naming all of them. While any blocker is open
-// only `help wanted` comes off. A lookup error is counted and keeps the block
-// for the pass. scanned says t's comments were read this pass (see
-// retargetBlockedOnAll).
-func reconcileBlockedOnAll(ctx context.Context, c *Client, t blockedIssueTarget, blockers []blockedOnRef, scanned bool, res *BlockedIssueResult, logger *slog.Logger) {
-	var open, settled []blockedOnRef
-	var moves []string
+// It returns what the pass learned for the waiting-on-PR label. scanned says
+// t's comments were read this pass: without it the names may be the body's
+// old ones, so they are neither remembered nor labelled.
+func (c *Client) settleNamedBlockers(ctx context.Context, t blockedIssueTarget, blockers []blockedOnRef, scanned bool, res *BlockedIssueResult, logger *slog.Logger) waitVerdict {
+	closed := make([]blockedOnRef, 0, len(blockers))
+	cannotHold := false
 	for _, b := range blockers {
-		cur, holds, move, err := c.blockedOnRefState(ctx, t, b)
+		cur, holds, nothing, err := c.blockedOnRefState(ctx, t, b)
 		if err != nil {
 			res.Errors++
 			logger.Warn("blocked sweep: blocker lookup failed; block kept", "repo", t.repo, "issue", t.number, "blocker", b.ref(), "error", err)
-			return
+			return waitUnknown
 		}
-		if !holds {
-			settled = append(settled, b)
-			continue
+		if holds {
+			noteBlockedWait(t, cur.repo, cur.number, true)
+			stripBlockedHelpWanted(ctx, c, t, res, logger)
+			if !scanned {
+				return waitUnknown
+			}
+			// The merge gate reads the record (BlockedOnSeenReason).
+			noteBlockedOnSeenRef(t.repo, t.number, cur)
+			if len(blockers) == 1 && !cur.issue {
+				return waitYes
+			}
+			return waitNo
 		}
-		if !blockedOnRefsInclude(open, cur) {
-			open = append(open, cur)
-		}
-		if move != "" {
-			moves = append(moves, move)
-		}
+		cannotHold = nothing
+		closed = append(closed, cur)
 	}
-	if len(open) == 0 {
-		c.noteBlockersClosed(ctx, t.repo, t.number, settled...)
-		if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
-			res.Errors++
-			logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
-			return
-		}
-		c.postUnblockedNote(ctx, t.repo, t.number, blockedAllSettledNote(settled, c.unblockAdmission(t.labels)), logger)
-		res.Unblocked++
-		logger.Info("blocked sweep: issue unblocked; every blocker settled", "repo", t.repo, "issue", t.number, "blockers", blockedOnRefList(settled))
-		return
+	c.noteBlockersClosed(ctx, t.repo, t.number, closed...)
+	if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
+		res.Errors++
+		logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
+		return waitUnknown
 	}
-	noteBlockedOnSeenRef(t.repo, t.number, open[0])
-	if len(moves) > 0 {
-		retargetBlockedOnAll(ctx, c, t, open, moves, scanned, res, logger)
+	for _, b := range blockers {
+		blockedSuccessorLookupSettled(blockedSuccessorLookupKey(t.repo, t.number, b.ref()))
 	}
-	stripBlockedHelpWanted(ctx, c, t, res, logger)
+	names := blockedOnRefList(blockers)
+	note := blockedAllSettledNote(blockers, c.unblockAdmission(t.labels))
+	switch {
+	case len(blockers) == 1 && cannotHold:
+		note = blockedUnblockedMarker + "\nUnblocked: " + names + " does not exist, or is this issue's own parent or child, so it cannot hold it back. This issue is actionable again."
+	case len(blockers) == 1:
+		note = blockedPRSettledNote(names, c.unblockAdmission(t.labels))
+	}
+	c.postUnblockedNote(ctx, t.repo, t.number, note, logger)
+	res.Unblocked++
+	logger.Info("blocked sweep: issue unblocked", "repo", t.repo, "issue", t.number, "blockers", names)
+	return waitNo
 }
 
-// blockedOnRefState reads one of several blockers: whether it still holds
-// the issue, and as what. A closed-unmerged PR superseded by one still open,
-// or a closed issue replaced by one still open (blockedIssueSuccessorOf),
-// holds as that replacement, and move says so for the re-target note. A
-// merged PR, or a closed one or a closed issue with no open replacement, is
-// settled. A successor read that keeps failing past
-// blockedSuccessorLookupGrace releases the issue blocker, as the
-// single-blocker path does.
-func (c *Client) blockedOnRefState(ctx context.Context, t blockedIssueTarget, b blockedOnRef) (cur blockedOnRef, holds bool, move string, err error) {
+// blockedOnRefState reads one named blocker: whether it still holds the issue,
+// and as what. A closed-unmerged PR superseded by one still open, or a closed
+// issue replaced by one still open (blockedIssueSuccessorOf), holds as that
+// replacement. A merged PR, or a closed one or a closed issue with no open
+// replacement, is settled; cur is then the item whose closing settled it.
+// nothing says the blocker never could hold the issue (blocksNothing). A
+// successor read that keeps failing past blockedSuccessorLookupGrace releases
+// the issue blocker.
+func (c *Client) blockedOnRefState(ctx context.Context, t blockedIssueTarget, b blockedOnRef) (cur blockedOnRef, holds, nothing bool, err error) {
 	if b.issue {
 		owner, name := c.splitRepo(b.repo)
 		_, closed, err := c.IssueClosedAt(ctx, owner, name, b.number)
 		if err != nil {
-			return b, false, "", err
+			return b, false, false, err
 		}
 		if !closed {
 			nothing, err := c.blocksNothing(ctx, t, b)
-			return b, !nothing, "", err
+			return b, !nothing, nothing, err
 		}
 		key := blockedSuccessorLookupKey(t.repo, t.number, b.ref())
 		succ, ok, err := c.blockedIssueSuccessorOf(ctx, t, b.repo, b.number)
 		if err != nil {
-			if giveUp, _ := blockedSuccessorLookupFailed(key); !giveUp {
-				return b, false, "", err
+			giveUp, news := blockedSuccessorLookupFailed(key)
+			if !giveUp {
+				return b, false, false, err
 			}
-			return b, false, "", nil
+			if news && c.logger != nil {
+				c.logger.Warn("blocked issue: successor lookup for a closed blocker kept failing for "+blockedSuccessorLookupGrace.String()+"; releasing as before", "repo", t.repo, "issue", t.number, "blocker", b.ref(), "error", err)
+			}
+			return b, false, false, nil
 		}
 		blockedSuccessorLookupSettled(key)
 		if !ok {
-			return b, false, "", nil
+			return b, false, false, nil
 		}
-		how := "was replaced by"
-		if succ.duplicate {
-			how = "is a duplicate of"
-		}
-		return blockedOnRef{repo: succ.repo, number: succ.number, issue: true}, true, fmt.Sprintf("blocker %s %s %s", b.ref(), how, succ.ref()), nil
+		return succ, true, false, nil
 	}
 	settled, merged, err := c.pullRequestSettledDetails(ctx, b.repo, b.number)
 	if err != nil {
-		if c.blockedPRMarkerNamesIssue(ctx, t, b.repo, b.number, err, nil) {
+		if c.blockedPRMarkerNamesIssue(ctx, b.repo, b.number, err) {
 			b.issue = true
 			return c.blockedOnRefState(ctx, t, b)
 		}
 		if githubStatusError(err, http.StatusNotFound) {
 			if nothing, nErr := c.blocksNothing(ctx, t, b); nErr == nil && nothing {
-				return b, false, "", nil
+				return b, false, true, nil
 			}
 		}
-		return b, false, "", err
+		return b, false, false, err
 	}
 	if !settled {
-		return b, true, "", nil
+		return b, true, false, nil
 	}
 	if merged {
-		return b, false, "", nil
+		return b, false, false, nil
 	}
 	sup, ok := c.pullRequestSupersededBy(ctx, b.repo, b.number)
 	if !ok || sup <= 0 || sup == b.number {
-		return b, false, "", nil
+		return b, false, false, nil
 	}
 	supSettled, _, err := c.pullRequestSettledDetails(ctx, b.repo, sup)
 	if err != nil {
-		return b, false, "", err
+		return b, false, false, err
 	}
-	if supSettled {
-		return b, false, "", nil
-	}
-	return blockedOnRef{repo: b.repo, number: sup}, true, fmt.Sprintf("blocker %s was superseded by #%d", b.ref(), sup), nil
-}
-
-// retargetBlockedOnAll posts blockedOnAllRetargetNote through the write-back
-// gate, as the issue successor re-target does. A held or failed note leaves
-// the block as it is: the next pass follows the closed blocker to its open
-// replacement again and asks once more. When the comments were not read this
-// pass (the per-pass budget ran out) the blockers came from the body, which
-// an earlier re-target comment may already have moved off, so the comments
-// are read first and a marker there means nothing is posted.
-func retargetBlockedOnAll(ctx context.Context, c *Client, t blockedIssueTarget, open []blockedOnRef, moves []string, scanned bool, res *BlockedIssueResult, logger *slog.Logger) {
-	if !scanned {
-		scan, err := c.blockedSweepComments(ctx, t.repo, t.number, t.recheckAfter)
-		if err != nil {
-			res.Errors++
-			logger.Warn("blocked sweep: comment lookup before re-target failed; block kept", "repo", t.repo, "issue", t.number, "error", err)
-			return
-		}
-		if scan.ok {
-			return
-		}
-	}
-	note := blockedOnAllRetargetNote(open, moves)
-	item, err := c.WritebackItemForNumber(ctx, t.repo, t.number)
-	if err != nil {
-		res.Errors++
-		logger.Warn("blocked sweep: item lookup before re-target failed; block kept", "repo", t.repo, "issue", t.number, "error", err)
-		return
-	}
-	gateRepo := c.blockedRepairRepo(t.repo)
-	if d := c.WritebackAllowed(gateRepo, item, writeback.KindGateComment, note); !d.Allowed {
-		level := slog.LevelDebug
-		if c.WritebackGate().NoteHeld(gateRepo, t.number, writeback.KindGateComment, d.Reason) {
-			level = slog.LevelInfo
-		}
-		logger.Log(ctx, level, "blocked sweep: re-target of one of several blockers held by writeback gate; block kept", "repo", t.repo, "issue", t.number, "reason", d.Reason, "detail", d.Detail)
-		return
-	}
-	c.WritebackGate().ForgetHeld(gateRepo, t.number, writeback.KindGateComment)
-	if err := c.CreateIssueCommentBudgeted(ctx, t.repo, t.number, note); err != nil { // writeback:gated
-		logger.Warn("blocked sweep: re-target note not posted; block kept", "repo", t.repo, "issue", t.number, "error", err)
-		return
-	}
-	res.Retargeted++
-	logger.Info("blocked sweep: one of several blockers re-targeted", "repo", t.repo, "issue", t.number, "blockers", blockedOnRefList(open))
-}
-
-// blockedOnAllRetargetNote is the standalone comment that moves one or more
-// of several blockers to their open replacements. It carries the marker of
-// every blocker still open, the untouched ones included, so the newest
-// marker-bearing comment the sweep reads still names all of them.
-func blockedOnAllRetargetNote(open []blockedOnRef, moves []string) string {
-	var b strings.Builder
-	for _, r := range open {
-		b.WriteString(r.marker())
-		b.WriteString("\n")
-	}
-	b.WriteString("Re-targeted: " + strings.Join(moves, "; ") + ". Still blocked on " + blockedOnRefList(open) + ".")
-	return b.String()
+	return blockedOnRef{repo: b.repo, number: sup}, !supSettled, false, nil
 }
 
 // blockedAllSettledNote is the note posted when every one of several
@@ -1589,11 +1367,6 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	return scan, nil
 }
 
-// blockedPRMarkerMisformed remembers the (blocked issue, blocker) pairs whose
-// pr= marker was found to name an issue, so the sweep says so once, not on
-// every pass.
-var blockedPRMarkerMisformed sync.Map
-
 // blockedPRMarkerNamesIssue reports whether repo#number, named by a pr=
 // blocked-on marker whose PR lookup answered 404, is an issue, so the sweep
 // reads the blocker as one. The marker is written by hand by people and
@@ -1603,20 +1376,13 @@ var blockedPRMarkerMisformed sync.Map
 // on the PR read is checked, with one issue GET (GitHub's issues endpoint
 // also answers for PRs, so an issue without a pull_request link is one);
 // any other error keeps today's handling.
-func (c *Client) blockedPRMarkerNamesIssue(ctx context.Context, t blockedIssueTarget, repo string, number int, err error, logger *slog.Logger) bool {
+func (c *Client) blockedPRMarkerNamesIssue(ctx context.Context, repo string, number int, err error) bool {
 	if c == nil || c.client == nil || !githubStatusError(err, http.StatusNotFound) {
 		return false
 	}
 	owner, name := c.splitRepo(repo)
 	issue, _, ierr := c.client.Issues.Get(ctx, owner, name, number)
-	if ierr != nil || issue == nil || issue.IsPullRequest() {
-		return false
-	}
-	key := t.repo + "#" + strconv.Itoa(t.number) + ">" + repo + "#" + strconv.Itoa(number)
-	if _, seen := blockedPRMarkerMisformed.LoadOrStore(key, true); !seen && logger != nil {
-		logger.Info("blocked sweep: a pr= blocked-on marker names an issue; reading it as one (write issue= instead)", "repo", t.repo, "issue", t.number, "blocker", repo+"#"+strconv.Itoa(number))
-	}
-	return true
+	return ierr == nil && issue != nil && !issue.IsPullRequest()
 }
 
 // pullRequestSettledDetails reports whether the PR is merged or closed, and

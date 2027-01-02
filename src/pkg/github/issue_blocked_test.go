@@ -252,7 +252,7 @@ func TestReconcileBlockedIssuesBlockedOnIssue(t *testing.T) {
 		}
 	}
 	notesJoined := strings.Join(notes, "\n")
-	if !strings.Contains(notesJoined, "/repos/o/r/issues/20/comments "+blockedUnblockedMarker+"\nUnblocked: o/pkgs#5 is closed.") {
+	if !strings.Contains(notesJoined, "/repos/o/r/issues/20/comments "+blockedUnblockedMarker+"\nUnblocked: o/pkgs#5 is no longer open") {
 		t.Errorf("issue-closed note missing: %q", notesJoined)
 	}
 	if strings.Contains(notesJoined, "/repos/o/r/issues/30/comments") {
@@ -265,8 +265,8 @@ func TestReconcileBlockedIssuesBlockedOnIssue(t *testing.T) {
 // "actionable again" the moment it closed, while the second was still open.
 // Every marker in the newest marker-bearing comment (else the body) now
 // counts, PR and issue forms alike: the block lifts only once all of them
-// are settled, with one note naming them all, and a re-target of one carries
-// the other's marker forward.
+// are settled, with one note naming them all. One that was replaced by an open
+// item still holds, and nothing is written to say so.
 func TestReconcileBlockedIssuesWaitsOnEveryMarker(t *testing.T) {
 	f := newBlockedSuccessorFake()
 	marker := func(ref string) string { return `{"id":1,"body":` + strconv.Quote(ref) + `}` }
@@ -314,8 +314,8 @@ func TestReconcileBlockedIssuesWaitsOnEveryMarker(t *testing.T) {
 		}
 	}
 	res := ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: rows()}}}, nil)
-	if res.Items != 5 || res.Unblocked != 1 || res.Retargeted != 1 || res.Stripped != 1 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Items=5 Unblocked=1 Retargeted=1 Stripped=1 Errors=0", res)
+	if res.Items != 5 || res.Unblocked != 1 || res.Stripped != 1 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=5 Unblocked=1 Stripped=1 Errors=0", res)
 	}
 
 	f.mu.Lock()
@@ -326,7 +326,7 @@ func TestReconcileBlockedIssuesWaitsOnEveryMarker(t *testing.T) {
 			t.Errorf("%s has an open blocker and must stay blocked; removed labels:\n%s", ref, removed)
 		}
 	}
-	for _, ref := range []string{"o/r#1", "o/r#3", "o/r#5"} {
+	for _, ref := range []string{"o/r#1", "o/r#3", "o/r#4", "o/r#5"} {
 		if len(posts[ref]) != 0 {
 			t.Errorf("%s must get no note while a blocker is open: %q", ref, posts[ref])
 		}
@@ -341,25 +341,18 @@ func TestReconcileBlockedIssuesWaitsOnEveryMarker(t *testing.T) {
 	if got := posts["o/r#2"]; len(got) != 1 || got[0] != wantNote {
 		t.Errorf("o/r#2 notes = %q, want exactly %q", got, wantNote)
 	}
-	wantRetarget := "<!-- hive:blocked-on issue=o/r#401 -->\n<!-- hive:blocked-on issue=o/r#402 -->\nRe-targeted: blocker o/r#400 was replaced by o/r#401. Still blocked on o/r#401 and o/r#402."
-	if got := posts["o/r#4"]; len(got) != 1 || got[0] != wantRetarget {
-		t.Errorf("o/r#4 comments = %q, want exactly %q", got, wantRetarget)
+	if got := BlockedOnSeenReason("o/r", 4); got != "blocked on issue o/r#401" {
+		t.Errorf("o/r#4 waits on %q, want the open issue that replaced its blocker", got)
 	}
 	if !f.called("GET /repos/o/r/issues/301") {
 		t.Error("the issue marker beside a PR marker must be read")
 	}
 
-	// A later pass: nothing moved, so nothing is written again, and the
-	// re-targeted issue now reads its open blockers from the new comment.
+	// A later pass: nothing moved, so nothing is written.
 	again := rows()[2:]
 	res = ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: again}}}, nil)
-	if res.Unblocked != 0 || res.Retargeted != 0 || res.Errors != 0 {
-		t.Fatalf("second pass = %+v, want nothing unblocked or re-targeted", res)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.posts["o/r#4"]) != 1 {
-		t.Errorf("o/r#4 got a second re-target comment: %q", f.posts["o/r#4"])
+	if res.Unblocked != 0 || res.Errors != 0 {
+		t.Fatalf("second pass = %+v, want nothing unblocked", res)
 	}
 }
 
@@ -1086,8 +1079,8 @@ func TestIssueRequestWatcherBlockedOnPR_TargetAlreadySettled(t *testing.T) {
 }
 
 // Issue 14194: when blocker PR X is superseded by PR Y:
-// - If Y is merged, unblock immediately naming Y (superseding X).
-// - If Y is open, re-target the relation to Y.
+// - If Y is merged, unblock immediately.
+// - If Y is open, the issue waits on Y; nothing is written to say so.
 func TestReconcileBlockedIssuesSuperseded(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
@@ -1164,121 +1157,50 @@ func TestReconcileBlockedIssuesSuperseded(t *testing.T) {
 	c.appBotLogin = testBot
 	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
 		"o/r": {Issues: []RepoWorkIssue{
-			// Issue 1: blocked on #100. #100 superseded by #101 (open) -> re-target to #101!
+			// Issue 1: blocked on #100. #100 superseded by #101 (open) -> waits on #101!
 			{Repo: "o/r", Number: 1, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#100"},
 			// Issue 2: blocked on #200. #200 superseded by #201 (merged) -> unblock!
 			{Repo: "o/r", Number: 2, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#200"},
-			// Issue 3: blocked on #300. #300 merged (supersede text ignored) -> unblock, not re-target!
+			// Issue 3: blocked on #300. #300 merged (supersede text ignored) -> unblock!
 			{Repo: "o/r", Number: 3, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#300"},
-			// Issue 4: blocked on #400. #400's own body says "Replaced by #401" (open) -> re-target to #401!
+			// Issue 4: blocked on #400. #400's own body says "Replaced by #401" (open) -> waits on #401!
 			{Repo: "o/r", Number: 4, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#400"},
 		}},
 	}}
+	t.Cleanup(func() { forgetBlockedOnSeen("o/r", 1); forgetBlockedOnSeen("o/r", 4) })
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 4 || res.Retargeted != 2 || res.Unblocked != 2 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Items=4 Retargeted=2 Unblocked=2 Errors=0", res)
+	if res.Items != 4 || res.Unblocked != 2 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=4 Unblocked=2 Errors=0", res)
 	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	// Issue 1 should have received a re-target comment pointing to #101
-	c1 := commentBodies["/repos/o/r/issues/1/comments"]
-	if len(c1) != 1 || !strings.Contains(c1[0], BlockedOnMarker("o/r", 101)) || !strings.Contains(c1[0], "Re-targeted: blocker #100 was superseded by #101.") {
-		t.Fatalf("issue 1 comment = %v", c1)
+	// Issues 1 and 4 wait on the open replacement (issue 4's blocker said so
+	// in its own body, with the other wording), without a comment.
+	for issue, want := range map[int]string{1: "blocked on o/r#101", 4: "blocked on o/r#401"} {
+		if got := commentBodies[fmt.Sprintf("/repos/o/r/issues/%d/comments", issue)]; len(got) != 0 {
+			t.Errorf("issue %d comments = %v, want none", issue, got)
+		}
+		if got := BlockedOnSeenReason("o/r", issue); got != want {
+			t.Errorf("issue %d waits on %q, want %q", issue, got, want)
+		}
 	}
 
-	// Issue 2 should have been unblocked naming #201 (superseding #200)
+	// Issue 2's replacement merged: unblocked, naming the item it waited on.
 	c2 := commentBodies["/repos/o/r/issues/2/comments"]
-	if len(c2) != 1 || !strings.Contains(c2[0], blockedUnblockedMarker) || !strings.Contains(c2[0], "o/r#201 (superseding #200) is no longer open") {
-		t.Fatalf("issue 2 comment = %v", c2)
+	if want := blockedPRSettledNote("o/r#200", ""); len(c2) != 1 || c2[0] != want {
+		t.Fatalf("issue 2 comment = %v, want %q", c2, want)
 	}
 
-	// Issue 3's blocker merged: unblocked, and never re-targeted to #301.
+	// Issue 3's blocker merged: unblocked, whatever #301 is.
 	c3 := commentBodies["/repos/o/r/issues/3/comments"]
-	if len(c3) != 1 || !strings.Contains(c3[0], blockedUnblockedMarker) || strings.Contains(c3[0], BlockedOnMarker("o/r", 301)) {
+	if len(c3) != 1 || !strings.Contains(c3[0], blockedUnblockedMarker) {
 		t.Fatalf("issue 3 comment = %v", c3)
-	}
-
-	// Issue 4's blocker said so in its own body, with the other wording.
-	c4 := commentBodies["/repos/o/r/issues/4/comments"]
-	if len(c4) != 1 || !strings.Contains(c4[0], BlockedOnMarker("o/r", 401)) || !strings.Contains(c4[0], "Re-targeted: blocker #400 was superseded by #401.") {
-		t.Fatalf("issue 4 comment = %v", c4)
 	}
 	for _, call := range calls {
 		if call == "GET /repos/o/r/pulls/301" {
 			t.Fatalf("merged blocker #300 must not consult superseder #301; calls = %v", calls)
 		}
-	}
-}
-
-// A re-target leaves the body naming the superseded blocker X and records Y
-// only in a comment. On a later pass whose comment budget ran out before the
-// issue, the sweep sees X from the body, re-detects the supersede, and must
-// read the comments before posting: the newest marker already names Y, so
-// nothing is re-posted and Retargeted stays 0.
-func TestReconcileBlockedIssuesSupersededNotRepostedWhenBudgetExhausted(t *testing.T) {
-	var mu sync.Mutex
-	var calls []string
-	var posts []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		mu.Lock()
-		calls = append(calls, r.Method+" "+r.URL.Path)
-		mu.Unlock()
-		switch {
-		// Blocker PR 100 closed unmerged, superseded by #101 (still open).
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/100":
-			_, _ = io.WriteString(w, `{"number":100,"state":"closed","merged":false}`)
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/100/comments":
-			_, _ = io.WriteString(w, `[{"id":1,"body":"Superseded by #101."}]`)
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/101":
-			_, _ = io.WriteString(w, `{"number":101,"state":"open"}`)
-		// Issue 1 already carries the re-target comment from an earlier pass.
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/1/comments":
-			_, _ = fmt.Fprintf(w, `[{"id":1,"body":%q}]`, BlockedOnMarker("o/r", 101)+"\nRe-targeted: blocker #100 was superseded by #101.")
-		// Filler blocker PR 400 is open; filler issues have no comments.
-		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/400":
-			_, _ = io.WriteString(w, `{"number":400,"state":"open"}`)
-		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/") && strings.HasSuffix(r.URL.Path, "/comments"):
-			_, _ = io.WriteString(w, `[]`)
-		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
-			mu.Lock()
-			posts = append(posts, r.URL.Path)
-			mu.Unlock()
-			_, _ = io.WriteString(w, `{"id":9}`)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
-		}
-	}))
-	defer srv.Close()
-	c := testClient(t, srv.URL)
-	c.appBotLogin = testBot
-	// Exhaust the per-pass comment budget with filler issues on an open
-	// blocker so issue 1 is reconciled from its body marker alone.
-	var rows []RepoWorkIssue
-	for i := 0; i < blockedSweepCommentLookups; i++ {
-		rows = append(rows, RepoWorkIssue{Repo: "o/r", Number: 1000 + i, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#400"})
-	}
-	rows = append(rows, RepoWorkIssue{Repo: "o/r", Number: 1, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#100"})
-	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: rows}}}
-	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != blockedSweepCommentLookups+1 || res.Retargeted != 0 || res.Unblocked != 0 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Items=%d Retargeted=0 Unblocked=0 Errors=0", res, blockedSweepCommentLookups+1)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(posts) != 0 {
-		t.Fatalf("no comment may be posted when the newest marker already names the superseder; posts = %v", posts)
-	}
-	read := false
-	for _, call := range calls {
-		if call == "GET /repos/o/r/issues/1/comments" {
-			read = true
-		}
-	}
-	if !read {
-		t.Fatalf("issue 1 comments must be read before re-targeting; calls = %v", calls)
 	}
 }
 
@@ -1630,7 +1552,7 @@ func blockedSuccessorRow(number int, blocker string) RepoWorkIssue {
 // An issue blocked on another issue used to be unblocked the moment that
 // issue closed. Closed as a duplicate of an open issue (GitHub's own closure,
 // here across repositories), or replaced by one a trusted "Superseded by"
-// names, the block now moves to the open issue with one re-target comment. A
+// names, the issue now waits on the open one, with nothing written. A
 // closed canonical issue, a plain closure, and a stranger's "Superseded by"
 // unblock exactly as before. A transferred blocker is not closed: GitHub
 // redirects its old URL, the client follows it, and the block stays.
@@ -1667,7 +1589,7 @@ func TestReconcileBlockedIssuesFollowsIssueSuccessor(t *testing.T) {
 	c := testClient(t, f.server(t).URL)
 	c.appBotLogin = testBot
 	t.Cleanup(func() {
-		for _, n := range []int{1, 3, 6} {
+		for _, n := range []int{1, 3, 6, 7} {
 			forgetBlockedOnSeen("o/r", n)
 		}
 	})
@@ -1677,31 +1599,30 @@ func TestReconcileBlockedIssuesFollowsIssueSuccessor(t *testing.T) {
 		blockedSuccessorRow(7, "o/r#700"),
 	}
 	res := ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: rows}}}, nil)
-	if res.Items != 7 || res.Retargeted != 3 || res.Unblocked != 3 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Items=7 Retargeted=3 Unblocked=3 Errors=0", res)
+	if res.Items != 7 || res.Unblocked != 3 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=7 Unblocked=3 Errors=0", res)
 	}
 
 	f.mu.Lock()
 	posts, removed, graphQL := f.posts, strings.Join(f.removed, "\n"), f.graphQL
 	f.mu.Unlock()
-	retargets := map[string]string{
-		"o/r#1": "<!-- hive:blocked-on issue=o/other#7 -->\nRe-targeted: blocker o/r#100 is a duplicate of o/other#7, which is still open.",
-		"o/r#3": "<!-- hive:blocked-on issue=o/r#301 -->\nRe-targeted: blocker o/r#300 was replaced by o/r#301, which is still open.",
-		"o/r#6": "<!-- hive:blocked-on issue=o/r#602 -->\nRe-targeted: blocker o/r#600 was replaced by o/r#602, which is still open.",
-	}
-	for ref, want := range retargets {
-		if got := posts[ref]; len(got) != 1 || got[0] != want {
-			t.Errorf("%s comments = %q, want exactly %q", ref, got, want)
+	for issue, want := range map[int]string{1: "blocked on issue o/other#7", 3: "blocked on issue o/r#301", 6: "blocked on issue o/r#602"} {
+		ref := "o/r#" + strconv.Itoa(issue)
+		if got := posts[ref]; len(got) != 0 {
+			t.Errorf("%s comments = %q, want none", ref, got)
 		}
 		if strings.Contains(removed, ref+" blocked") {
 			t.Errorf("%s must stay blocked; removed labels:\n%s", ref, removed)
 		}
+		if got := BlockedOnSeenReason("o/r", issue); got != want {
+			t.Errorf("%s waits on %q, want %q", ref, got, want)
+		}
 	}
 	unblocks := map[string]string{"o/r#2": "o/r#200", "o/r#4": "o/r#400", "o/r#5": "o/r#500"}
 	for ref, blocker := range unblocks {
-		want := blockedUnblockedMarker + "\nUnblocked: " + blocker + " is closed. This issue is actionable again."
+		want := blockedPRSettledNote(blocker, "")
 		if got := posts[ref]; len(got) != 1 || got[0] != want {
-			t.Errorf("%s comments = %q, want exactly the note it always had, %q", ref, got, want)
+			t.Errorf("%s comments = %q, want exactly %q", ref, got, want)
 		}
 		if !strings.Contains(removed, ref+" blocked") {
 			t.Errorf("%s must be unblocked as before; removed labels:\n%s", ref, removed)
@@ -1719,64 +1640,13 @@ func TestReconcileBlockedIssuesFollowsIssueSuccessor(t *testing.T) {
 	if !f.called("GET /repos/o/moved/issues/9") {
 		t.Error("the transferred blocker's redirect must be followed to its new repository")
 	}
-
-	// A later pass: the newest marker names the open successor, so nothing
-	// is written again.
-	still := []RepoWorkIssue{blockedSuccessorRow(1, "o/r#100"), blockedSuccessorRow(3, "o/r#300"), blockedSuccessorRow(6, "o/r#600"), blockedSuccessorRow(7, "o/r#700")}
-	res = ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: still}}}, nil)
-	if res.Retargeted != 0 || res.Unblocked != 0 || res.Errors != 0 {
-		t.Fatalf("second pass = %+v, want nothing re-targeted or unblocked", res)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, ref := range []string{"o/r#1", "o/r#3", "o/r#6"} {
-		if len(f.posts[ref]) != 1 {
-			t.Errorf("%s got a second comment on the later pass: %q", ref, f.posts[ref])
-		}
-	}
-	if f.graphQL != graphQL {
-		t.Errorf("a re-targeted issue must not look its old blocker up again: %d GraphQL calls, was %d", f.graphQL, graphQL)
-	}
 }
 
-// The re-target lives in a comment while the body still names the closed
-// blocker. On a pass whose comment budget ran out before the issue, the
-// sweep sees the old blocker from the body and finds its successor again; it
-// must read the comments before posting, see the newest marker already
-// names the successor, and write nothing.
-func TestReconcileBlockedIssuesSuccessorNotRepostedWhenBudgetExhausted(t *testing.T) {
-	f := newBlockedSuccessorFake()
-	f.issues["o/r#100"] = `{"number":100,"state":"closed","state_reason":"duplicate","node_id":"N100","closed_at":"2026-11-10T10:00:00Z"}`
-	f.duplicateOf["N100"] = `{"number":101,"repository":{"nameWithOwner":"o/r"}}`
-	f.issues["o/r#101"] = `{"number":101,"state":"open"}`
-	f.issues["o/r#400"] = `{"number":400,"state":"open"}`
-	f.comments["o/r#1"] = []string{fmt.Sprintf(`{"id":1,"body":%q,"user":{"login":%q}}`, blockedSuccessorIssueRetargetNote(blockedSuccessorIssue{repo: "o/r", number: 101, duplicate: true}, "o/r#100"), testBot)}
-
-	c := testClient(t, f.server(t).URL)
-	c.appBotLogin = testBot
-	var rows []RepoWorkIssue
-	for i := 0; i < blockedSweepCommentLookups; i++ {
-		rows = append(rows, blockedSuccessorRow(1000+i, "o/r#400"))
-	}
-	rows = append(rows, blockedSuccessorRow(1, "o/r#100"))
-	res := ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: rows}}}, nil)
-	if res.Items != blockedSweepCommentLookups+1 || res.Retargeted != 0 || res.Unblocked != 0 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Items=%d Retargeted=0 Unblocked=0 Errors=0", res, blockedSweepCommentLookups+1)
-	}
-	if !f.called("GET /repos/o/r/issues/1/comments") {
-		t.Fatal("issue 1's comments must be read before re-targeting")
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.posts) != 0 || len(f.removed) != 0 {
-		t.Fatalf("nothing may be written when the newest marker already names the successor: posts=%v removed=%v", f.posts, f.removed)
-	}
-}
-
-// With the write-back gate refusing every comment in the repository, the
-// hive may not leave the re-target note, so the closed blocker unblocks the
-// issue exactly as before rather than holding it on a blocker nothing names.
-func TestReconcileBlockedIssuesSuccessorUnblocksAsBeforeWhenPolicyRefusesTheNote(t *testing.T) {
+// Following a closed blocker to the open issue that replaced it writes
+// nothing, so a write-back gate that refuses every write changes nothing: the
+// issue still waits. It used to be unblocked, while the live answer
+// (blockedNow) said it was blocked.
+func TestReconcileBlockedIssuesSuccessorHoldsWhenPolicyRefusesWrites(t *testing.T) {
 	f := newBlockedSuccessorFake()
 	f.issues["o/r#100"] = `{"number":100,"state":"closed","state_reason":"duplicate","node_id":"N100","closed_at":"2026-11-10T10:00:00Z"}`
 	f.duplicateOf["N100"] = `{"number":101,"repository":{"nameWithOwner":"o/r"}}`
@@ -1788,14 +1658,14 @@ func TestReconcileBlockedIssuesSuccessorUnblocksAsBeforeWhenPolicyRefusesTheNote
 	c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{"o/r": {Mode: writeback.RepoModeOff}}}, writeback.Deps{}, ""))
 	rows := []RepoWorkIssue{blockedSuccessorRow(1, "o/r#100")}
 	res := ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: rows}}}, nil)
-	if res.Retargeted != 0 || res.Unblocked != 1 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Retargeted=0 Unblocked=1 Errors=0", res)
+	t.Cleanup(func() { forgetBlockedOnSeen("o/r", 1) })
+	if res.Items != 1 || res.Unblocked != 0 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=1 Unblocked=0 Errors=0", res)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	want := blockedUnblockedMarker + "\nUnblocked: o/r#100 is closed. This issue is actionable again."
-	if got := f.posts["o/r#1"]; len(got) != 1 || got[0] != want {
-		t.Fatalf("comments = %q, want exactly the note it always had, %q", got, want)
+	if len(f.posts) != 0 || len(f.removed) != 0 {
+		t.Fatalf("nothing may be written: posts=%v removed=%v", f.posts, f.removed)
 	}
 }
 
@@ -1890,7 +1760,7 @@ func TestReconcileBlockedIssuesSuccessorLookupRefusalAndRateLimit(t *testing.T) 
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if !tc.wantUnblock {
-				if res.Unblocked != 0 || res.Retargeted != 0 || res.Errors != 1 || len(f.posts) != 0 || len(f.removed) != 0 {
+				if res.Unblocked != 0 || res.Errors != 1 || len(f.posts) != 0 || len(f.removed) != 0 {
 					t.Fatalf("a rate limit must keep the block and write nothing: %+v posts=%v removed=%v", res, f.posts, f.removed)
 				}
 				if !blockedSuccessorLookupRecorded("o/r", tc.issue, blocker) {
@@ -1898,12 +1768,12 @@ func TestReconcileBlockedIssuesSuccessorLookupRefusalAndRateLimit(t *testing.T) 
 				}
 				return
 			}
-			want := blockedUnblockedMarker + "\nUnblocked: " + blocker + " is closed. This issue is actionable again."
-			if res.Unblocked != 1 || res.Retargeted != 0 || res.Errors != 0 {
+			want := blockedPRSettledNote(blocker, "")
+			if res.Unblocked != 1 || res.Errors != 0 {
 				t.Fatalf("a refused lookup must unblock on the first pass: %+v", res)
 			}
 			if got := f.posts[ref]; len(got) != 1 || got[0] != want {
-				t.Fatalf("comments = %q, want exactly the note it always had, %q", got, want)
+				t.Fatalf("comments = %q, want exactly %q", got, want)
 			}
 			if blockedSuccessorLookupRecorded("o/r", tc.issue, blocker) {
 				t.Fatal("a refused lookup must leave nothing on record")
@@ -1925,6 +1795,7 @@ func TestReconcileBlockedIssuesSuccessorLookupFailureIsBounded(t *testing.T) {
 	c.appBotLogin = testBot
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	c.logger = logger
 	rows := []RepoWorkIssue{blockedSuccessorRow(12, "o/r#120")}
 	sweep := func() BlockedIssueResult {
 		return ReconcileBlockedIssues(context.Background(), c, &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{"o/r": {Issues: rows}}}, logger)
@@ -1936,7 +1807,7 @@ func TestReconcileBlockedIssuesSuccessorLookupFailureIsBounded(t *testing.T) {
 		f.mu.Lock()
 		wrote := len(f.posts) + len(f.removed)
 		f.mu.Unlock()
-		if res.Errors != 1 || res.Unblocked != 0 || res.Retargeted != 0 || wrote != 0 {
+		if res.Errors != 1 || res.Unblocked != 0 || wrote != 0 {
 			t.Fatalf("pass %d inside the grace must keep the block and write nothing: %+v wrote=%d", pass+1, res, wrote)
 		}
 	}
@@ -1946,14 +1817,14 @@ func TestReconcileBlockedIssuesSuccessorLookupFailureIsBounded(t *testing.T) {
 
 	advance(blockedSuccessorLookupGrace)
 	res := sweep()
-	if res.Unblocked != 1 || res.Retargeted != 0 {
+	if res.Unblocked != 1 {
 		t.Fatalf("past the grace the issue must be unblocked as before: %+v", res)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	want := blockedUnblockedMarker + "\nUnblocked: o/r#120 is closed. This issue is actionable again."
+	want := blockedPRSettledNote("o/r#120", "")
 	if got := f.posts["o/r#12"]; len(got) != 1 || got[0] != want {
-		t.Fatalf("comments = %q, want exactly the note it always had, %q", got, want)
+		t.Fatalf("comments = %q, want exactly %q", got, want)
 	}
 	if got := strings.Count(logs.String(), blockedSuccessorGaveUpLog); got != 1 {
 		t.Fatalf("the give-up must be logged once, got %d in:\n%s", got, logs.String())
